@@ -1,6 +1,6 @@
 /* UnixProcesses.c -- the C part of module UnixProcesses (pounix):
    starting a program as a child process, waiting for it, signalling it.
-   POSIX (fork, execvp, waitpid, kill) and pipe2, which Linux and the
+   POSIX (fork, chdir, execvp, waitpid, kill) and pipe2, which Linux and the
    BSDs all have (PLAN.md, "Portability").
 
    Each function returns 0 or the errno value. Labelled
@@ -22,14 +22,16 @@
 
 /* UnixProcesses.Mod's modes for a stream, and what start failed at */
 enum { INHERIT = 0, NUL = 1, PIPE = 2, TO_OUTPUT = 3 };
-enum { STEP_PIPE = 1, STEP_FORK = 2, STEP_EXEC = 3 };
+enum { STEP_PIPE = 1, STEP_FORK = 2, STEP_EXEC = 3, STEP_DIRECTORY = 4 };
 
 int32_t unixprocesses_signal_value(int32_t which) NAME("signal-value");
 int32_t unixprocesses_start(const char *args, int64_t len, int32_t count,
-    int32_t in, int32_t out, int32_t err, int32_t nonblocking,
+    int32_t in, int32_t out, int32_t err, int32_t nonblocking, const char *dir,
     int64_t *pid, int64_t *fds, int32_t *step) NAME("start");
-int32_t unixprocesses_wait(int64_t pid, int32_t *exited, int32_t *status) NAME("wait");
+int32_t unixprocesses_wait(int64_t pid, int32_t nohang, int32_t *done,
+    int32_t *exited, int32_t *status) NAME("wait");
 int32_t unixprocesses_kill(int64_t pid, int32_t sig) NAME("kill");
+int32_t unixprocesses_alive(int64_t pid) NAME("alive");
 
 /* The signal named by which: interrupt, terminate, kill. */
 int32_t unixprocesses_signal_value(int32_t which)
@@ -50,16 +52,30 @@ static void close_all(int *fds, int n)
 		}
 }
 
-/* In the child: reports e to the parent through report, and ends.
-   Only async-signal-safe calls from here to exec. */
-static void child_fail(int report, int e)
+/* What the child reports through the pipe when it can't exec: the step
+   it failed at and the errno value. */
+struct failure {
+	int step, e;
+};
+
+/* In the child: reports e, at step, to the parent through report, and
+   ends. Only async-signal-safe calls from here to exec. */
+static void child_fail_at(int report, int step, int e)
 {
+	struct failure f;
 	ssize_t r;
 
+	f.step = step;
+	f.e = e;
 	do
-		r = write(report, &e, sizeof e);
+		r = write(report, &f, sizeof f);
 	while (r < 0 && errno == EINTR);
 	_exit(127);
+}
+
+static void child_fail(int report, int e)
+{
+	child_fail_at(report, STEP_EXEC, e);
 }
 
 /* In the child: what stream target (0, 1, 2) becomes, from source, a
@@ -84,17 +100,19 @@ static int child_lift(int d, int report)
 
 /* Starts the program args[0] with the count arguments in args, each
    ended by a 0 byte, len bytes in all, its standard streams as in, out
-   and err say. *pid is the child's, fds[0..2] the parent's ends of its
+   and err say, in the directory dir unless it is "". *pid is the child's, fds[0..2] the parent's ends of its
    pipes (-1 for none). Fails with the errno value and *step: a pipe,
-   fork, or the child's setup or exec, whose errno comes back through a
-   close-on-exec pipe. */
+   fork, the child's directory, or its setup or exec, whose errno comes
+   back through a close-on-exec pipe (a write of one struct failure,
+   far less than PIPE_BUF, so whole). */
 int32_t unixprocesses_start(const char *args, int64_t len, int32_t count,
-    int32_t in, int32_t out, int32_t err, int32_t nonblocking,
+    int32_t in, int32_t out, int32_t err, int32_t nonblocking, const char *dir,
     int64_t *pid, int64_t *fds, int32_t *step)
 {
 	/* ends[i][0] read, [1] write; report: exec's errno */
 	int ends[3][2] = { { -1, -1 }, { -1, -1 }, { -1, -1 } };
 	int report[2] = { -1, -1 }, modes[3], i, e, got;
+	struct failure f;
 	char **argv;
 	const char *a;
 	pid_t child;
@@ -152,6 +170,17 @@ int32_t unixprocesses_start(const char *args, int64_t len, int32_t count,
 				child_stream(nul, j, report[1]);
 			else if (modes[j] == TO_OUTPUT)
 				child_stream(1, 2, report[1]);
+		/* after the streams, so a relative path given for the
+		   program is taken from dir, as a shell's cd would */
+		if (dir[0] != '\0') {
+			int c;
+
+			do
+				c = chdir(dir);
+			while (c != 0 && errno == EINTR);
+			if (c != 0)
+				child_fail_at(report[1], STEP_DIRECTORY, errno);
+		}
 		/* an ignored signal stays ignored across exec */
 		signal(SIGPIPE, SIG_DFL);
 		sigemptyset(&none);
@@ -175,10 +204,10 @@ int32_t unixprocesses_start(const char *args, int64_t len, int32_t count,
 		}
 	got = 0;
 	do
-		r = read(report[0], (char *)&e + got, sizeof e - (size_t)got);
-	while ((r < 0 && errno == EINTR) || (r > 0 && (got += (int)r) < (int)sizeof e));
+		r = read(report[0], (char *)&f + got, sizeof f - (size_t)got);
+	while ((r < 0 && errno == EINTR) || (r > 0 && (got += (int)r) < (int)sizeof f));
 	close(report[0]);
-	if (got == (int)sizeof e) {
+	if (got == (int)sizeof f) {
 		/* the child ended without exec: reap it */
 		while (waitpid(child, NULL, 0) < 0 && errno == EINTR)
 			;
@@ -187,8 +216,8 @@ int32_t unixprocesses_start(const char *args, int64_t len, int32_t count,
 				close((int)fds[i]);
 				fds[i] = -1;
 			}
-		*step = STEP_EXEC;
-		return e;
+		*step = f.step;
+		return f.e;
 	}
 	*pid = child;
 	*step = 0;
@@ -203,18 +232,23 @@ pipe_failed:
 	return e;
 }
 
-/* Waits for pid to end: *exited 1 and its exit status, or 0 and the
-   signal that ended it. */
-int32_t unixprocesses_wait(int64_t pid, int32_t *exited, int32_t *status)
+/* Waits for pid to end, or, if nohang, only looks: *done 1 if it has
+   ended, with *exited 1 and its exit status, or 0 and the signal that
+   ended it; *done 0 if nohang and it hasn't yet. */
+int32_t unixprocesses_wait(int64_t pid, int32_t nohang, int32_t *done,
+    int32_t *exited, int32_t *status)
 {
 	int st;
 	pid_t r;
 
 	do
-		r = waitpid((pid_t)pid, &st, 0);
+		r = waitpid((pid_t)pid, &st, nohang ? WNOHANG : 0);
 	while (r < 0 && errno == EINTR);
 	if (r < 0)
 		return errno;
+	*done = r != 0;
+	if (r == 0)
+		return 0;
 	if (WIFEXITED(st)) {
 		*exited = 1;
 		*status = WEXITSTATUS(st);
@@ -229,4 +263,12 @@ int32_t unixprocesses_wait(int64_t pid, int32_t *exited, int32_t *status)
 int32_t unixprocesses_kill(int64_t pid, int32_t sig)
 {
 	return kill((pid_t)pid, sig) == 0 ? 0 : errno;
+}
+
+/* 1 if a process pid exists, though it may be another user's (EPERM),
+   0 if none does (ESRCH), by kill with signal 0, which sends nothing.
+   A zombie, ended but not waited for, exists. */
+int32_t unixprocesses_alive(int64_t pid)
+{
+	return kill((pid_t)pid, 0) == 0 || errno == EPERM;
 }

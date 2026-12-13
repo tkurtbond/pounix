@@ -211,6 +211,90 @@ BEGIN
     "Remove: a link, not what it names")
 END Writing;
 
+(* Status, LinkStatus, MakeDirectory, RemoveDirectory, CurrentDirectory,
+   Executable *)
+PROCEDURE Paths;
+  VAR info, other: UnixFiles.Info; f, mode: LONGINT; here, there: ARRAY 4096 OF CHAR;
+BEGIN
+  ok := Shell("mkdir -p ../build/test/files/s && printf 'hello\n' > ../build/test/files/s/f && TZ=UTC0 touch -t 202001020304.05 ../build/test/files/s/f && ln -s f ../build/test/files/s/link && ln -s none ../build/test/files/s/dangling && mkfifo ../build/test/files/s/fifo && printf 'exit 0\n' > ../build/test/files/s/run && chmod 755 ../build/test/files/s/run");
+  Check.Check(ok, "make files to look at");
+
+  ok := UnixFiles.OpenRead("../build/test/files/s/f", {}, f, err) & UnixFiles.ModeOf(f, mode, err);
+  IF ok THEN UnixFiles.Close(f) END;
+  Check.Check(ok & UnixFiles.Status("../build/test/files/s/f", info, err) & (err.code = 0)
+    & (info.kind = UnixFiles.regular) & (info.size = 6) & (info.mode = mode)
+    & (info.inode # 0) & (info.modified = 1577934245) & (info.modifiedNs = 0),
+    "Status: a file's kind, size, mode, inode and time modified");
+  Check.Check(UnixFiles.Status("../build/test/files/s/link", other, err)
+    & (other.kind = UnixFiles.regular) & (other.inode = info.inode) & (other.device = info.device)
+    & (other.modified = info.modified),
+    "Status: through a link, the same file");
+  Check.Check(UnixFiles.LinkStatus("../build/test/files/s/link", other, err)
+    & (other.kind = UnixFiles.link) & (other.size = 1)
+    & ((other.inode # info.inode) OR (other.device # info.device)),
+    "LinkStatus: the link itself, its size the length of what it names");
+  Check.Check(UnixFiles.LinkStatus("../build/test/files/s/f", other, err)
+    & (other.kind = UnixFiles.regular) & (other.inode = info.inode),
+    "LinkStatus: a file, as Status");
+  Check.Check(~UnixFiles.Status("../build/test/files/s/dangling", info, err)
+    & (err.code = UnixErrors.ENOENT) & (info.kind = 0)
+    & UnixFiles.LinkStatus("../build/test/files/s/dangling", info, err) & (info.kind = UnixFiles.link),
+    "Status: a link to nothing, ENOENT; LinkStatus: a link");
+  Check.Check(~UnixFiles.Status("../build/test/files/s/missing", info, err) & (err.code = UnixErrors.ENOENT)
+    & (err.text = "stat ../build/test/files/s/missing: No such file or directory"),
+    "Status: no such file, ENOENT");
+  Check.Check(~UnixFiles.LinkStatus("../build/test/files/s/missing", info, err)
+    & (err.text = "lstat ../build/test/files/s/missing: No such file or directory"),
+    "LinkStatus: no such file, ENOENT");
+  Check.Check(UnixFiles.Status("../build/test/files/s", info, err) & (info.kind = UnixFiles.directory)
+    & UnixFiles.Status("../build/test/files/s/fifo", info, err) & (info.kind = UnixFiles.other),
+    "Status: a directory, and a FIFO, other");
+  Check.Check(UnixFiles.Status("../build/test/files/s/new", info, err) = FALSE, "nothing at s/new yet");
+  ok := Shell("printf x > ../build/test/files/s/new");
+  Check.Check(ok & UnixFiles.Status("../build/test/files/s/new", info, err)
+    & (info.modifiedNs >= 0) & (info.modifiedNs < 1000000000) & (info.size = 1),
+    "Status: a new file's nanoseconds, 0 to 10^9 - 1");
+
+  Check.Check(UnixFiles.MakeDirectory("../build/test/files/s/d", 1C0H, err)
+    & UnixFiles.Status("../build/test/files/s/d", info, err)
+    & (info.kind = UnixFiles.directory) & (info.mode = 1C0H),
+    "MakeDirectory: 700 octal");
+  Check.Check(~UnixFiles.MakeDirectory("../build/test/files/s/d", 1C0H, err) & (err.code = UnixErrors.EEXIST)
+    & (err.text = "mkdir ../build/test/files/s/d: File exists"),
+    "MakeDirectory: it exists, EEXIST");
+  Check.Check(~UnixFiles.MakeDirectory("../build/test/files/s/none/d", 1C0H, err) & (err.code = UnixErrors.ENOENT),
+    "MakeDirectory: in a directory that doesn't exist, ENOENT");
+  ok := Shell("touch ../build/test/files/s/d/x && ln -s d ../build/test/files/s/dlink");
+  Check.Check(ok & ~UnixFiles.RemoveDirectory("../build/test/files/s/d", err)
+    & ((err.code = UnixErrors.ENOTEMPTY) OR (err.code = UnixErrors.EEXIST))
+    & UnixFiles.Status("../build/test/files/s/d", info, err),
+    "RemoveDirectory: not empty, ENOTEMPTY or EEXIST, and still there");
+  Check.Check(~UnixFiles.RemoveDirectory("../build/test/files/s/dlink", err) & (err.code = UnixErrors.ENOTDIR)
+    & UnixFiles.Status("../build/test/files/s/d", info, err),
+    "RemoveDirectory: a link to a directory, ENOTDIR, and the directory still there");
+  Check.Check(~UnixFiles.RemoveDirectory("../build/test/files/s/f", err) & (err.code = UnixErrors.ENOTDIR)
+    & (err.text = "rmdir ../build/test/files/s/f: Not a directory"),
+    "RemoveDirectory: a file, ENOTDIR");
+  Check.Check(UnixFiles.Remove("../build/test/files/s/d/x", err) & UnixFiles.RemoveDirectory("../build/test/files/s/d", err)
+    & ~UnixFiles.Status("../build/test/files/s/d", info, err) & (err.code = UnixErrors.ENOENT),
+    "RemoveDirectory: empty, removed");
+  Check.Check(~UnixFiles.RemoveDirectory("../build/test/files/s/d", err) & (err.code = UnixErrors.ENOENT),
+    "RemoveDirectory: no such directory, ENOENT");
+
+  (* the tests run in test/ *)
+  Check.Check(UnixFiles.CurrentDirectory(here, err) & (here[0] = "/") & EndsWith(here, "/test")
+    & UnixFiles.Resolve(".", there, err) & (here = there),
+    "CurrentDirectory: absolute, as Resolve gives .");
+  Check.Check(~UnixFiles.CurrentDirectory(tiny, err) & (err.code = UnixErrors.ERANGE) & (tiny = ""),
+    "CurrentDirectory: too long for path, ERANGE, path empty");
+
+  Check.Check(UnixFiles.Executable("../build/test/files/s/run") & UnixFiles.Executable("/bin/sh"),
+    "Executable: a script made executable, /bin/sh");
+  Check.Check(~UnixFiles.Executable("../build/test/files/s/f") & ~UnixFiles.Executable("../build/test/files/s")
+    & ~UnixFiles.Executable("../build/test/files/s/missing"),
+    "Executable: not a file not executable, a directory, nor nothing")
+END Paths;
+
 BEGIN
   ok := Shell("mkdir -p ../build/test/files/dir && printf 'hello\n' > ../build/test/files/hello.txt && ln -s hello.txt ../build/test/files/link && mkfifo ../build/test/files/fifo");
   Check.Check(ok, "make the files");
@@ -279,6 +363,7 @@ BEGIN
 
   Directories;
   Writing;
+  Paths;
 
   Check.Summary
 END TestFiles.

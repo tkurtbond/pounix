@@ -1,7 +1,8 @@
 MODULE UnixFiles; (* Paths resolved, files by descriptor, directories *)
 
 (* What rtl's Files doesn't give: a path with its symbolic links
-   resolved, and a file opened with the options a server needs, as a
+   resolved; what stat says of a path; directories made and removed,
+   and the current one; and a file opened with the options a server needs, as a
    descriptor its caller reads, can wait on through Tasks, or hands to
    another library; a file written, renamed and removed with every
    failure reported, where Files halts (it stops a program that can't
@@ -30,17 +31,31 @@ CONST
                         as a symbolic link, which isn't followed *)
   append* = 5;       (* O_APPEND: every write at the end *)
 
-  (* KindOf's kinds *)
-  regular* = 1; directory* = 2; other* = 3;
+  (* KindOf's kinds, and Status's; only LinkStatus gives link *)
+  regular* = 1; directory* = 2; other* = 3; link* = 4;
 
   (* Room enough for any name NextName gives, and its 0X: NetBSD's may
      be 511 bytes, the others' 255 *)
   NameLen* = 512;
 
+  (* The most descriptors WaitAny waits on at once *)
+  MaxWait* = 64;
+
   AssertArgument = 110;  (* PLAN.md, "Halt codes" *)
   AssertDirectory = 114;
 
 TYPE
+  (* What Status and LinkStatus say of a path. kind is regular,
+     directory, other, or (LinkStatus only) link; mode its permission
+     bits, as ModeOf gives them; modified and modifiedNs the time it was
+     last modified, seconds since 1970 and nanoseconds within the
+     second. device and inode together name it: the same pair is the
+     same file. *)
+  Info* = RECORD
+    kind-: INTEGER;
+    size-, inode-, device-, mode-, modified-, modifiedNs-: LONGINT
+  END;
+
   (* A directory open for reading its names (OpenDirectory) *)
   Directory* = POINTER TO DirectoryDesc;
   DirectoryDesc = RECORD
@@ -74,6 +89,16 @@ PROCEDURE ["C", "UnixFiles.-open-directory"] COpenDirectory(path: ARRAY OF CHAR;
 PROCEDURE ["C", "UnixFiles.-next-name"] CNextName(dir: SYSTEM.ADDRESS;
   VAR name: ARRAY OF CHAR; max: SYSTEM.INT64): SYSTEM.INT32;
 PROCEDURE ["C", "UnixFiles.-close-directory"] CCloseDirectory(dir: SYSTEM.ADDRESS);
+PROCEDURE ["C", "UnixFiles.-status"] CStatus(path: ARRAY OF CHAR; link: SYSTEM.INT32;
+  VAR info: ARRAY OF SYSTEM.INT64): SYSTEM.INT32;
+PROCEDURE ["C", "UnixFiles.-make-directory"] CMakeDirectory(path: ARRAY OF CHAR;
+  mode: SYSTEM.INT32): SYSTEM.INT32;
+PROCEDURE ["C", "UnixFiles.-remove-directory"] CRemoveDirectory(path: ARRAY OF CHAR): SYSTEM.INT32;
+PROCEDURE ["C", "UnixFiles.-current-directory"] CCurrentDirectory(VAR out: ARRAY OF CHAR;
+  max: SYSTEM.INT64): SYSTEM.INT32;
+PROCEDURE ["C", "UnixFiles.-executable"] CExecutable(path: ARRAY OF CHAR): SYSTEM.INT32;
+PROCEDURE ["C", "UnixFiles.-wait-any"] CWaitAny(VAR fds: ARRAY OF SYSTEM.INT64;
+  n, ms: SYSTEM.INT32; VAR ready: ARRAY OF SYSTEM.INT32; VAR count: SYSTEM.INT32): SYSTEM.INT32;
 
 (* Halts unless s holds a 0X, so C reads no further than s. *)
 PROCEDURE CheckString(VAR s: ARRAY OF CHAR);
@@ -121,6 +146,77 @@ BEGIN
   IF r # 0 THEN real[0] := 0X END;
   RETURN Outcome(r, "resolve", path, err)
 END Resolve;
+
+(* What stat or lstat says of path, into info. *)
+PROCEDURE StatusOf(path: ARRAY OF CHAR; link: SYSTEM.INT32; what: ARRAY OF CHAR;
+    VAR info: Info; VAR err: UnixErrors.Error): BOOLEAN;
+  VAR r: SYSTEM.INT32; v: ARRAY 7 OF SYSTEM.INT64;
+BEGIN
+  CheckString(path);
+  r := CStatus(path, link, v);
+  IF r = 0 THEN
+    info.kind := SHORT(SYSTEM.VAL(LONGINT, v[0]));
+    info.size := SYSTEM.VAL(LONGINT, v[1]); info.inode := SYSTEM.VAL(LONGINT, v[2]);
+    info.device := SYSTEM.VAL(LONGINT, v[3]); info.mode := SYSTEM.VAL(LONGINT, v[4]);
+    info.modified := SYSTEM.VAL(LONGINT, v[5]); info.modifiedNs := SYSTEM.VAL(LONGINT, v[6])
+  ELSE
+    info.kind := 0; info.size := 0; info.inode := 0; info.device := 0;
+    info.mode := 0; info.modified := 0; info.modifiedNs := 0
+  END;
+  RETURN Outcome(r, what, path, err)
+END StatusOf;
+
+(* What stat says of path, following a symbolic link: its kind, size,
+   inode and device, mode, and when it was last modified, into info;
+   FALSE, with err, such as for a path that doesn't exist (ENOENT), or
+   a link to nothing. *)
+PROCEDURE Status*(path: ARRAY OF CHAR; VAR info: Info; VAR err: UnixErrors.Error): BOOLEAN;
+BEGIN RETURN StatusOf(path, 0, "stat", info, err)
+END Status;
+
+(* As Status, but of a symbolic link itself, not what it names (lstat):
+   its kind is link. So a walk over a tree never follows one. *)
+PROCEDURE LinkStatus*(path: ARRAY OF CHAR; VAR info: Info; VAR err: UnixErrors.Error): BOOLEAN;
+BEGIN RETURN StatusOf(path, 1, "lstat", info, err)
+END LinkStatus;
+
+(* Makes the directory path, with mode, its permission bits as
+   OpenWrite takes them, less the umask (mkdir): EEXIST if path
+   exists, ENOENT if the directory it would be in doesn't. Halts for a
+   mode outside 0..7777 octal (0FFFH). *)
+PROCEDURE MakeDirectory*(path: ARRAY OF CHAR; mode: LONGINT; VAR err: UnixErrors.Error): BOOLEAN;
+BEGIN
+  CheckString(path);
+  ASSERT((mode >= 0) & (mode <= 0FFFH), AssertArgument);
+  RETURN Outcome(CMakeDirectory(path, SYSTEM.VAL(SYSTEM.INT32, mode)), "mkdir", path, err)
+END MakeDirectory;
+
+(* Removes the directory path, which must be empty (rmdir): ENOTEMPTY,
+   or on some systems EEXIST, if it isn't; ENOTDIR for anything not a
+   directory, a symbolic link to one too. *)
+PROCEDURE RemoveDirectory*(path: ARRAY OF CHAR; VAR err: UnixErrors.Error): BOOLEAN;
+BEGIN
+  CheckString(path);
+  RETURN Outcome(CRemoveDirectory(path), "rmdir", path, err)
+END RemoveDirectory;
+
+(* The absolute path of the current directory, in path (getcwd):
+   FALSE, with err, ERANGE if it doesn't fit, and path "", never a
+   path cut short. *)
+PROCEDURE CurrentDirectory*(VAR path: ARRAY OF CHAR; VAR err: UnixErrors.Error): BOOLEAN;
+BEGIN
+  RETURN Outcome(CCurrentDirectory(path, LEN(path)), "getcwd", "", err)
+END CurrentDirectory;
+
+(* Whether path names a file, not a directory, that this process may
+   run (access X_OK, which goes by the real user and group), following
+   a symbolic link: what a search of PATH for a program asks of each
+   name. FALSE for a path that doesn't exist. *)
+PROCEDURE Executable*(path: ARRAY OF CHAR): BOOLEAN;
+BEGIN
+  CheckString(path);
+  RETURN CExecutable(path) # 0
+END Executable;
 
 (* Opens path for reading, with options, a set of nonBlocking and
    noFollow: its descriptor in fd, or FALSE, with err, and fd -1. *)
@@ -264,6 +360,30 @@ BEGIN
   ready := rd # 0;
   RETURN Outcome(r, "poll", "", err)
 END WaitReadable;
+
+(* Waits up to ms milliseconds, or without end if ms is -1, for any of
+   fds[0..n-1] to have something to read, as WaitReadable does for
+   one: ready[i] TRUE for each that has, count how many, 0 if ms passed
+   first. A negative descriptor in fds, such as a Process's pipe once
+   closed (-1), is passed over and is never ready. EBADF if one isn't
+   open. It stops every task, as WaitReadable does. Halts for n outside
+   0..MaxWait, or more than fds or ready hold, or ms below -1 or over
+   2^31 - 1. *)
+PROCEDURE WaitAny*(VAR fds: ARRAY OF LONGINT; n, ms: LONGINT; VAR ready: ARRAY OF BOOLEAN;
+    VAR count: LONGINT; VAR err: UnixErrors.Error): BOOLEAN;
+  VAR r, c: SYSTEM.INT32; i: LONGINT; d: ARRAY MaxWait OF SYSTEM.INT64;
+    rd: ARRAY MaxWait OF SYSTEM.INT32;
+BEGIN
+  ASSERT((n >= 0) & (n <= MaxWait) & (n <= LEN(fds)) & (n <= LEN(ready)), AssertArgument);
+  ASSERT((ms >= -1) & (ms <= 7FFFFFFFH), AssertArgument);
+  FOR i := 0 TO n - 1 DO d[i] := fds[i]; rd[i] := 0 END;
+  c := 0;
+  r := CWaitAny(d, SYSTEM.VAL(SYSTEM.INT32, n), SYSTEM.VAL(SYSTEM.INT32, ms), rd, c);
+  count := 0;
+  FOR i := 0 TO n - 1 DO ready[i] := (r = 0) & (rd[i] # 0) END;
+  IF r = 0 THEN count := c END;
+  RETURN Outcome(r, "poll", "", err)
+END WaitAny;
 
 (* Closes fd. Its result is ignored: a file written is synced first
    (Sync), which reports what close could. Halts for a negative fd. *)

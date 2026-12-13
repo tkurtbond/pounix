@@ -2,7 +2,7 @@
 
 <!-- Made by doc/mkref.py from UnixProcesses.Mod; edit the source, then make doc. -->
 
-Runs a program with its arguments as a list, with no shell between, so nothing in them needs quoting; each of its standard streams inherited, /dev/null, or a pipe to the caller. A program that can't be run fails Start with its errno, not a child exiting 127.
+Runs a program with its arguments as a list, with no shell between, so nothing in them needs quoting; each of its standard streams inherited, /dev/null, or a pipe to the caller; in the caller's directory or another. A program that can't be run fails Start with its errno, not a child exiting 127.
 
 For example:
 
@@ -109,6 +109,14 @@ PROCEDURE SetNonBlockingPipes*(cmd: Command; on: BOOLEAN);
 
 Whether the caller's ends of the pipes are non-blocking, for a program that waits on them through Tasks; blocking by default.
 
+#### SetDirectory
+
+```oberon
+PROCEDURE SetDirectory*(cmd: Command; dir: ARRAY OF CHAR);
+```
+
+The directory the child runs in: dir, or the caller's if dir is "", as at first. Taken from dir, as after a shell's cd: a relative path for the program, and anything relative in its arguments. A directory the child can't enter fails Start, with its errno (ENOENT, ENOTDIR, EACCES).
+
 #### Start
 
 ```oberon
@@ -124,6 +132,22 @@ PROCEDURE Wait*(p: Process; VAR err: UnixErrors.Error): BOOLEAN;
 ```
 
 Waits for p to end, then sets exited and status. Halts if p was already waited for.
+
+#### Poll
+
+```oberon
+PROCEDURE Poll*(p: Process; VAR done: BOOLEAN; VAR err: UnixErrors.Error): BOOLEAN;
+```
+
+Whether p has ended, without waiting: done TRUE, and exited and status set as by Wait, if it has (p is then waited for); done FALSE if it is still running. A program with other work to do polls, and one with a time limit signals p once it runs out and then waits. Halts if p was already waited for.
+
+#### Alive
+
+```oberon
+PROCEDURE Alive*(pid: LONGINT): BOOLEAN;
+```
+
+Whether a process pid exists, any process, not only one this program started: though it may be another user's, which this one may not signal; and a zombie, ended but not yet waited for by its parent, counts. Such as to tell whether the program that left a file named for its pid is still running. Halts for a pid of 0 or less, which name groups of processes.
 
 #### Signal
 

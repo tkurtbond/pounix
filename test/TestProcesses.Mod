@@ -13,8 +13,10 @@ VAR
   p, q: UnixProcesses.Process;
   text, expected: ARRAY 256 OF CHAR;
   quote, nl: ARRAY 2 OF CHAR;
-  n, t0, fd: LONGINT;
-  ok, ready: BOOLEAN;
+  n, t0, fd, count, pid, i: LONGINT;
+  ok, ready, done: BOOLEAN;
+  fds: ARRAY 3 OF LONGINT;
+  readyAll: ARRAY 3 OF BOOLEAN;
 
 PROCEDURE ["C", "signal"] CSignal(sig: SYSTEM.INT32; handler: SYSTEM.ADDRESS): SYSTEM.ADDRESS;
 
@@ -184,6 +186,104 @@ BEGIN
   Check.Check(UnixProcesses.Start(cmd, q, err) & UnixProcesses.Signal(q, UnixProcesses.kill, err)
     & UnixProcesses.Wait(q, err) & ~q.exited & (q.status = UnixProcesses.kill),
     "Signal kill: sleep ends by SIGKILL");
+
+  (* SetDirectory: pwd in /, a relative program taken from the
+     directory, and back to the caller's *)
+  cmd := UnixProcesses.NewCommand("pwd"); UnixProcesses.SetDirectory(cmd, "/");
+  UnixProcesses.SetOutput(cmd, UnixProcesses.pipe);
+  expected := "/"; Append(nl, expected);
+  Check.Check(UnixProcesses.Start(cmd, p, err) & ReadAll(p.out, text) & (text = expected)
+    & UnixProcesses.Wait(p, err) & p.exited & (p.status = 0),
+    "SetDirectory: pwd in /");
+  UnixProcesses.Close(p);
+  ok := Platform.System("printf '#!/bin/sh\necho here\n' > ../build/test/processes/here.sh && chmod 755 ../build/test/processes/here.sh") = 0;
+  cmd := UnixProcesses.NewCommand("./here.sh");
+  UnixProcesses.SetDirectory(cmd, "../build/test/processes");
+  UnixProcesses.SetOutput(cmd, UnixProcesses.pipe);
+  expected := "here"; Append(nl, expected);
+  Check.Check(ok & UnixProcesses.Start(cmd, p, err) & ReadAll(p.out, text) & (text = expected)
+    & UnixProcesses.Wait(p, err) & p.exited & (p.status = 0),
+    "SetDirectory: a relative program, from the directory");
+  UnixProcesses.Close(p);
+  cmd := UnixProcesses.NewCommand("pwd"); UnixProcesses.SetDirectory(cmd, "/");
+  UnixProcesses.SetDirectory(cmd, ""); UnixProcesses.SetOutput(cmd, UnixProcesses.pipe);
+  ok := UnixFiles.CurrentDirectory(expected, err); Append(nl, expected);
+  Check.Check(ok & UnixProcesses.Start(cmd, p, err) & ReadAll(p.out, text) & UnixProcesses.Wait(p, err)
+    & (text = expected),
+    "SetDirectory: the caller's again, given an empty name");
+  UnixProcesses.Close(p);
+  cmd := UnixProcesses.NewCommand("pwd"); UnixProcesses.SetDirectory(cmd, "../build/test/nowhere");
+  Check.Check(~UnixProcesses.Start(cmd, p, err) & (p = NIL) & (err.code = UnixErrors.ENOENT)
+    & (err.text = "start pwd in ../build/test/nowhere: No such file or directory"),
+    "SetDirectory: a directory that doesn't exist fails Start, ENOENT");
+  cmd := UnixProcesses.NewCommand("pwd"); UnixProcesses.SetDirectory(cmd, "../build/test/processes/here.sh");
+  Check.Check(~UnixProcesses.Start(cmd, p, err) & (err.code = UnixErrors.ENOTDIR),
+    "SetDirectory: a file, ENOTDIR");
+
+  (* Poll and Alive *)
+  cmd := UnixProcesses.NewCommand("sleep"); UnixProcesses.Add(cmd, "30");
+  ok := UnixProcesses.Start(cmd, p, err);
+  Check.Check(ok & UnixProcesses.Poll(p, done, err) & ~done & ~p.waited & UnixProcesses.Alive(p.pid),
+    "Poll: sleep still running, Alive");
+  pid := p.pid;
+  ok := ok & UnixProcesses.Signal(p, UnixProcesses.kill, err);
+  done := FALSE; i := 0;
+  WHILE ok & ~done & (i < 1000) DO
+    ok := UnixProcesses.Poll(p, done, err); IF ~done THEN Platform.Delay(10) END; INC(i)
+  END;
+  Check.Check(ok & done & p.waited & ~p.exited & (p.status = UnixProcesses.kill),
+    "Poll: done once killed, as Wait would say");
+  Check.Check(~UnixProcesses.Alive(pid), "Alive: not once waited for");
+  cmd := Sh("exit 3");
+  ok := UnixProcesses.Start(cmd, p, err);
+  done := FALSE; i := 0;
+  WHILE ok & ~done & (i < 1000) DO
+    ok := UnixProcesses.Poll(p, done, err); IF ~done THEN Platform.Delay(10) END; INC(i)
+  END;
+  Check.Check(ok & done & p.exited & (p.status = 3), "Poll: an exit status");
+  cmd := UnixProcesses.NewCommand("true");
+  ok := UnixProcesses.Start(cmd, p, err);
+  Platform.Delay(200);
+  Check.Check(ok & UnixProcesses.Alive(p.pid), "Alive: a zombie, ended but not waited for");
+  ok := UnixProcesses.Wait(p, err);
+  Check.Check(UnixProcesses.Alive(Platform.PID) & UnixProcesses.Alive(1),
+    "Alive: this process, and init, another user's");
+
+  (* WaitAny, on a child's output and error *)
+  cmd := Sh("while read l; do case $l in o*) echo $l;; e*) echo $l >&2;; esac; done");
+  UnixProcesses.SetInput(cmd, UnixProcesses.pipe); UnixProcesses.SetOutput(cmd, UnixProcesses.pipe);
+  UnixProcesses.SetError(cmd, UnixProcesses.pipe);
+  ok := UnixProcesses.Start(cmd, p, err);
+  fds[0] := p.out; fds[1] := p.err; fds[2] := -1;
+  t0 := Platform.Time();
+  Check.Check(ok & UnixFiles.WaitAny(fds, 3, 300, readyAll, count, err) & (count = 0)
+    & ~readyAll[0] & ~readyAll[1] & ~readyAll[2] & (Platform.Time() - t0 >= 290),
+    "WaitAny: nothing to read, none ready after 300 ms");
+  text := "e1"; Append(nl, text);
+  t0 := Platform.Time();
+  Check.Check(ok & UnixFiles.Write(p.in, text, 0, 3, n, err)
+    & UnixFiles.WaitAny(fds, 3, 10000, readyAll, count, err) & (count = 1)
+    & ~readyAll[0] & readyAll[1] & ~readyAll[2] & (Platform.Time() - t0 < 5000)
+    & UnixFiles.Read(p.err, expected, 0, 3, n, err) & (n = 3),
+    "WaitAny: error ready, not output, at once");
+  text := "o1"; Append(nl, text);
+  Check.Check(ok & UnixFiles.Write(p.in, text, 0, 3, n, err)
+    & UnixFiles.WaitAny(fds, 3, -1, readyAll, count, err) & (count = 1)
+    & readyAll[0] & ~readyAll[1] & UnixFiles.Read(p.out, expected, 0, 3, n, err) & (n = 3),
+    "WaitAny without a time limit: output ready, not error");
+  (* waited for first: the pipes close as sh exits, one after the
+     other, and poll may wake between (OpenBSD did) *)
+  UnixProcesses.CloseInput(p);
+  Check.Check(ok & UnixProcesses.Wait(p, err) & p.exited & (p.status = 0), "and sh ends");
+  Check.Check(ok & UnixFiles.WaitAny(fds, 2, 10000, readyAll, count, err) & (count = 2)
+    & readyAll[0] & readyAll[1],
+    "WaitAny: both ready at their ends");
+  UnixProcesses.Close(p);
+  Check.Check(~UnixFiles.WaitAny(fds, 2, 0, readyAll, count, err) & (err.code # 0)
+    & (count = 0) & ~readyAll[0] & ~readyAll[1],
+    "WaitAny: a descriptor not open fails");
+  Check.Check(UnixFiles.WaitAny(fds, 0, 0, readyAll, count, err) & (count = 0),
+    "WaitAny: none to wait on");
 
   (* SIGPIPE, ignored here, is the default in the child: sh can't
      change a signal ignored on entry, so it survives if not *)

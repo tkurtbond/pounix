@@ -45,6 +45,10 @@ on Linux and the BSDs): `UnixTerminals` (`IsTerminal`,
 `Echo`, `SetEcho`, `OpenPseudo`), so pogeminilib's browser reads a
 secret without echoing it. Phase 11 (2026-11-18): `UnixFiles.ChangeMode`
 (`chmod`), so pogemini can keep its certificate directory its owner's.
+Phases 12 and 13 (2026-12-12, on Linux and the BSDs): for poclso, pocls in
+Oberon-2 (pocls's PLAN.md, D4.2), `UnixFiles.Status`, `LinkStatus`,
+`MakeDirectory`, `RemoveDirectory`, `CurrentDirectory`, `Executable`,
+`WaitAny`, and `UnixProcesses.SetDirectory`, `Poll`, `Alive`.
 
 **poc 0.14.0** (`/usr/bin/poc`). pounix needs nothing beyond poc's
 runtime and libc.
@@ -101,7 +105,8 @@ against a mutation once: the `SIGPIPE` check fails with the child's
 `_exit` holding the parent's `argv` and pipes, which valgrind would
 otherwise report as its leaks. `poc-gc.supp` also suppresses SSSD's
 NSS module calling `fstat(-1)` inside `getpwnam`, and `TestProcesses`
-polling a closed descriptor on purpose (`WaitReadable`'s failure).
+polling a closed descriptor on purpose (`WaitReadable`'s and
+`WaitAny`'s failure).
 
 ## Layout
 
@@ -112,13 +117,18 @@ polling a closed descriptor on purpose (`WaitReadable`'s failure).
   then a check that root can't be had back).
 - `src/UnixFiles.Mod`/`.c`: `Resolve` (`realpath`), `OpenRead`
   (`nonBlocking`, `noFollow`; always `O_CLOEXEC`), `KindOf`, `Read`,
-  `Write`, `WaitReadable` (`poll`, one descriptor), `Close`;
-  `OpenDirectory` (`O_DIRECTORY`, then `fdopendir`), `NextName`
-  (`readdir`, less `.` and `..`), `CloseDirectory`.
+  `Write`, `WaitReadable` (`poll`, one descriptor), `WaitAny` (`poll`,
+  up to `MaxWait`), `Close`; `OpenWrite`, `ModeOf`, `ChangeMode`,
+  `Sync`, `Rename`, `Remove`; `Status`, `LinkStatus` (`stat`, `lstat`,
+  as an `Info`), `MakeDirectory`, `RemoveDirectory`, `CurrentDirectory`
+  (`getcwd`), `Executable` (`access X_OK`); `OpenDirectory`
+  (`O_DIRECTORY`, then `fdopendir`), `NextName` (`readdir`, less `.`
+  and `..`), `CloseDirectory`.
 - `src/UnixProcesses.Mod`/`.c`: `Command` (program and arguments as a
   list, streams `inherit`/`null`/`pipe`/`toOutput`), `Start` (fork and
-  `execvp`, exec's errno back through a close-on-exec pipe), `Process`,
-  `Wait`, `Signal`, `CloseInput`, `Close`.
+  `execvp`, the errno of exec or of `chdir` for `SetDirectory` back
+  through a close-on-exec pipe), `Process`, `Wait`, `Poll` (`WNOHANG`),
+  `Signal`, `CloseInput`, `Close`; `Alive` (`kill(pid, 0)`).
 - `test/`: the tests, halt tests, `RootUsers`, and the valgrind files.
 - `doc/`: the reference made by `doc/mkref.py` (`make doc`),
   committed. Edit the comments in `src/`, never the `.md`.

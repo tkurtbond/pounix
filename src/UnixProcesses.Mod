@@ -2,8 +2,9 @@ MODULE UnixProcesses; (* Programs run as child processes *)
 
 (* Runs a program with its arguments as a list, with no shell between,
    so nothing in them needs quoting; each of its standard streams
-   inherited, /dev/null, or a pipe to the caller. A program that can't
-   be run fails Start with its errno, not a child exiting 127.
+   inherited, /dev/null, or a pipe to the caller; in the caller's
+   directory or another. A program that can't be run fails Start with
+   its errno, not a child exiting 127.
 
    For example:
      cmd := UnixProcesses.NewCommand("openssl");
@@ -35,7 +36,8 @@ CONST
   AssertArgument = 110; AssertCommand = 111; AssertWaited = 112;
   AssertProcess = 113;
 
-  StepPipe = 1; StepFork = 2;  (* what the C part's start failed at *)
+  (* what the C part's start failed at *)
+  StepPipe = 1; StepFork = 2; StepDirectory = 4;
   NameLen = 256;
 
 TYPE
@@ -48,7 +50,9 @@ TYPE
                              ended by 0X *)
     len, count: LONGINT;  (* bytes used in args, and strings *)
     in, out, err: INTEGER;
-    nonBlocking: BOOLEAN
+    nonBlocking: BOOLEAN;
+    dir: Arguments        (* the child's directory, ending in 0X; NIL
+                             for the caller's *)
   END;
 
   (* A started program. in is the write end of its standard input's
@@ -71,10 +75,11 @@ VAR
 PROCEDURE ["C", "UnixProcesses.-signal-value"] CSignalValue(which: SYSTEM.INT32): SYSTEM.INT32;
 PROCEDURE ["C", "UnixProcesses.-start"] CStart(VAR args: ARRAY OF CHAR;
   len: SYSTEM.INT64; count, in, out, err, nonBlocking: SYSTEM.INT32;
-  VAR pid: SYSTEM.INT64; VAR fds: ARRAY OF SYSTEM.INT64;
+  VAR dir: ARRAY OF CHAR; VAR pid: SYSTEM.INT64; VAR fds: ARRAY OF SYSTEM.INT64;
   VAR step: SYSTEM.INT32): SYSTEM.INT32;
-PROCEDURE ["C", "UnixProcesses.-wait"] CWait(pid: SYSTEM.INT64;
-  VAR exited, status: SYSTEM.INT32): SYSTEM.INT32;
+PROCEDURE ["C", "UnixProcesses.-wait"] CWait(pid: SYSTEM.INT64; noHang: SYSTEM.INT32;
+  VAR done, exited, status: SYSTEM.INT32): SYSTEM.INT32;
+PROCEDURE ["C", "UnixProcesses.-alive"] CAlive(pid: SYSTEM.INT64): SYSTEM.INT32;
 PROCEDURE ["C", "UnixProcesses.-kill"] CKill(pid: SYSTEM.INT64;
   sig: SYSTEM.INT32): SYSTEM.INT32;
 
@@ -116,7 +121,7 @@ BEGIN
   ASSERT(program[0] # 0X, AssertCommand);
   NEW(cmd); NEW(cmd.args, 256); cmd.len := 0; cmd.count := 0;
   cmd.in := inherit; cmd.out := inherit; cmd.err := inherit;
-  cmd.nonBlocking := FALSE;
+  cmd.nonBlocking := FALSE; cmd.dir := NIL;
   AddString(cmd, program);
   RETURN cmd
 END NewCommand;
@@ -158,24 +163,49 @@ PROCEDURE SetNonBlockingPipes*(cmd: Command; on: BOOLEAN);
 BEGIN CheckCommand(cmd); cmd.nonBlocking := on
 END SetNonBlockingPipes;
 
+(* The directory the child runs in: dir, or the caller's if dir is "",
+   as at first. Taken from dir, as after a shell's cd: a relative path
+   for the program, and anything relative in its arguments. A directory
+   the child can't enter fails Start, with its errno (ENOENT, ENOTDIR,
+   EACCES). *)
+PROCEDURE SetDirectory*(cmd: Command; dir: ARRAY OF CHAR);
+  VAR n, i: LONGINT;
+BEGIN
+  CheckCommand(cmd);
+  n := 0; WHILE (n < LEN(dir)) & (dir[n] # 0X) DO INC(n) END;
+  IF n = 0 THEN cmd.dir := NIL
+  ELSE
+    NEW(cmd.dir, n + 1);
+    FOR i := 0 TO n - 1 DO cmd.dir[i] := dir[i] END;
+    cmd.dir[n] := 0X
+  END
+END SetDirectory;
+
 (* Starts cmd's program, as p: FALSE, with err and p NIL, if it can't,
    such as for a program not found (ENOENT) or not executable
    (EACCES). *)
 PROCEDURE Start*(cmd: Command; VAR p: Process; VAR err: UnixErrors.Error): BOOLEAN;
   VAR r, step, nb: SYSTEM.INT32; pid: SYSTEM.INT64; fds: ARRAY 3 OF SYSTEM.INT64;
-    what: ARRAY NameLen + 16 OF CHAR;
+    what: ARRAY 2 * NameLen + 16 OF CHAR; none: ARRAY 1 OF CHAR;
 BEGIN
   CheckCommand(cmd);
   IF cmd.nonBlocking THEN nb := 1 ELSE nb := 0 END;
   pid := 0; step := 0;
-  r := CStart(cmd.args^, cmd.len, SYSTEM.VAL(SYSTEM.INT32, cmd.count),
-    cmd.in, cmd.out, cmd.err, nb, pid, fds, step);
+  none[0] := 0X;
+  IF cmd.dir = NIL THEN
+    r := CStart(cmd.args^, cmd.len, SYSTEM.VAL(SYSTEM.INT32, cmd.count),
+      cmd.in, cmd.out, cmd.err, nb, none, pid, fds, step)
+  ELSE
+    r := CStart(cmd.args^, cmd.len, SYSTEM.VAL(SYSTEM.INT32, cmd.count),
+      cmd.in, cmd.out, cmd.err, nb, cmd.dir^, pid, fds, step)
+  END;
   IF r # 0 THEN
     p := NIL;
     what := "start ";
     Append(cmd.args^, what);
     IF step = StepPipe THEN Append(" (a pipe)", what)
     ELSIF step = StepFork THEN Append(" (fork)", what)
+    ELSIF step = StepDirectory THEN Append(" in ", what); Append(cmd.dir^, what)
     END;
     UnixErrors.SetSystem(err, r, what);
     RETURN FALSE
@@ -193,11 +223,11 @@ END Start;
 (* Waits for p to end, then sets exited and status. Halts if p was
    already waited for. *)
 PROCEDURE Wait*(p: Process; VAR err: UnixErrors.Error): BOOLEAN;
-  VAR r, exited, status: SYSTEM.INT32; what: ARRAY NameLen + 16 OF CHAR;
+  VAR r, done, exited, status: SYSTEM.INT32; what: ARRAY NameLen + 16 OF CHAR;
 BEGIN
   ASSERT(p # NIL, AssertProcess); ASSERT(~p.waited, AssertWaited);
-  exited := 0; status := 0;
-  r := CWait(p.pid, exited, status);
+  done := 0; exited := 0; status := 0;
+  r := CWait(p.pid, 0, done, exited, status);
   IF r # 0 THEN
     what := "wait for "; Append(p.name, what);
     UnixErrors.SetSystem(err, r, what);
@@ -207,6 +237,42 @@ BEGIN
   UnixErrors.Clear(err);
   RETURN TRUE
 END Wait;
+
+(* Whether p has ended, without waiting: done TRUE, and exited and
+   status set as by Wait, if it has (p is then waited for); done FALSE
+   if it is still running. A program with other work to do polls, and
+   one with a time limit signals p once it runs out and then waits.
+   Halts if p was already waited for. *)
+PROCEDURE Poll*(p: Process; VAR done: BOOLEAN; VAR err: UnixErrors.Error): BOOLEAN;
+  VAR r, d, exited, status: SYSTEM.INT32; what: ARRAY NameLen + 16 OF CHAR;
+BEGIN
+  ASSERT(p # NIL, AssertProcess); ASSERT(~p.waited, AssertWaited);
+  d := 0; exited := 0; status := 0;
+  r := CWait(p.pid, 1, d, exited, status);
+  done := FALSE;
+  IF r # 0 THEN
+    what := "wait for "; Append(p.name, what);
+    UnixErrors.SetSystem(err, r, what);
+    RETURN FALSE
+  END;
+  IF d # 0 THEN
+    done := TRUE; p.waited := TRUE; p.exited := exited # 0; p.status := status
+  END;
+  UnixErrors.Clear(err);
+  RETURN TRUE
+END Poll;
+
+(* Whether a process pid exists, any process, not only one this program
+   started: though it may be another user's, which this one may not
+   signal; and a zombie, ended but not yet waited for by its parent,
+   counts. Such as to tell whether the program that left a file named
+   for its pid is still running. Halts for a pid of 0 or less, which
+   name groups of processes. *)
+PROCEDURE Alive*(pid: LONGINT): BOOLEAN;
+BEGIN
+  ASSERT(pid > 0, AssertArgument);
+  RETURN CAlive(pid) # 0
+END Alive;
 
 (* Sends p the signal sig: interrupt, terminate or kill. Halts if p was
    already waited for, since its pid may now be another process's. *)

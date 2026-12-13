@@ -80,10 +80,12 @@ with an `rtl` module (`Files`) and a reader sees where it comes from
 - **`UnixUsers`** (`src/UnixUsers.Mod`, `.c`): `Root`, `Become`.
 - **`UnixFiles`** (`src/UnixFiles.Mod`, `.c`): `Resolve` (`realpath`),
   and files by descriptor: `OpenRead`, `KindOf`, `Read`, `Write`,
-  `Close`.
+  `Close`; paths' status, directories made and removed, the current
+  one (Phase 12).
 - **`UnixProcesses`** (`src/UnixProcesses.Mod`, `.c`): a `Command` (a
   program and its arguments, as a list, and what its standard streams
-  are), `Start`, a `Process`, `Wait`, `Signal`, and the pipes to it.
+  are), `Start`, a `Process`, `Wait`, `Signal`, and the pipes to it;
+  its directory, `Poll`, and `Alive` for any pid (Phase 13).
 - **`UnixTerminals`** (`src/UnixTerminals.Mod`, `.c`): `IsTerminal`,
   a terminal's `Echo` and `SetEcho`, and `OpenPseudo`, a
   pseudo-terminal for tests (Phase 10).
@@ -235,6 +237,10 @@ with a `NULL`-free `PATH_MAX` buffer. Anything else goes behind an
 | 112 | `AssertWaited` | `Wait` or `Signal` on a process already waited for |
 | 113 | `AssertProcess` | a `Process` that is `NIL` |
 | 114 | `AssertDirectory` | a `Directory` that is `NIL`, or closed for `NextName` |
+
+110 also covers `WaitAny` given more than `MaxWait` descriptors and
+`Alive` given a pid of 0 or less (Phases 12, 13); 112, `Poll` on a
+process already waited for.
 
 Each module declares the ones it uses, with the same value.
 
@@ -496,15 +502,101 @@ and `ENOENT` for a missing name, with its text. [done on Linux
 2026-11-18, valgrind-clean; FreeBSD, NetBSD and OpenBSD, amd64 and
 i386, `gmake test` passing.]
 
+### Phase 12: paths' status, directories, and waiting on several descriptors [done]
+
+poclso, pocls (the Oberon-2 language server for poc) rewritten in
+Oberon-2 (pocls's PLAN.md, D4.2), keeps a cache of files it stamps by
+their time modified, size and inode, removes its scratch directories
+whole, finds poc on `PATH`, and reads poc's standard output and error
+together. So `UnixFiles` gains (the user, 2026-12-12):
+
+- `Status(path, VAR info, VAR err)` and `LinkStatus` (`stat`,
+  `lstat`), an `Info` of `kind` (with `link`, which only `LinkStatus`
+  gives), `size`, `inode`, `device`, `mode`, and the time modified as
+  `modified` seconds and `modifiedNs` nanoseconds: two `LONGINT`s, so
+  the same on every system, from `st_mtim` (POSIX 2008; all four
+  have it). The C part gives seven `int64_t`s, whatever the system's
+  `ino_t` and `dev_t`.
+- `MakeDirectory(path, mode, VAR err)` (`mkdir`, mode less the umask;
+  110 for a mode outside 0..7777 octal) and `RemoveDirectory` (`rmdir`).
+  A recursive remove and `mkdir -p` are the caller's loops over these,
+  `NextName`, `Remove` and `LinkStatus`, which never follows a link.
+- `CurrentDirectory(VAR path, VAR err)` (`getcwd`), `ERANGE` rather
+  than a path cut short (`Platform.CWD` holds 256 characters).
+- `Executable(path): BOOLEAN`: a file, not a directory (`stat`), that
+  `access(X_OK)` lets this process run, as a search of `PATH` asks
+  (Python's `shutil.which`).
+- `WaitAny(fds, n, ms, VAR ready, VAR count, VAR err)`: `poll` over up
+  to `MaxWait` (64) descriptors, as `WaitReadable` over one, `ms` -1
+  for no time limit; a negative descriptor, such as a pipe closed
+  (-1), is passed over. `EINTR` retried with the time left.
+
+`UnixErrors` gains `ERANGE` and `ENOTEMPTY` (`rmdir` of a directory
+not empty, which POSIX also lets be `EEXIST`). Halt tests
+`HaltFilesWaitAny` (110).
+
+`TestFiles` checks `Status` of a file (kind, size, mode as `ModeOf`
+gives it, inode, a time set by `TZ=UTC0 touch -t`, 0 nanoseconds),
+through a link (the same inode and device), `LinkStatus` of a link
+(`link`, its size the length of what it names) and of a file, a link to
+nothing (`Status` `ENOENT`, `LinkStatus` `link`), a missing path, a
+directory, a FIFO, and a new file's nanoseconds in range;
+`MakeDirectory` with 700 octal, `EEXIST`, `ENOENT`; `RemoveDirectory`
+of a directory not empty (`ENOTEMPTY` or `EEXIST`), of a link to a
+directory (`ENOTDIR`, the directory kept), of a file (`ENOTDIR`), of an
+empty one, of none (`ENOENT`); `CurrentDirectory` as `Resolve(".")`
+gives it, and `ERANGE` in 4 bytes; `Executable` for a script made
+executable and `/bin/sh`, not for a file, a directory, nothing.
+`TestProcesses` checks `WaitAny` on a child's output and error: neither
+ready after 300 ms, each ready alone when the child writes to it, with
+-1 among them passed over and without a time limit, both at their ends
+once the child is waited for (before, OpenBSD's `poll` woke with one
+closed and not yet the other),
+`EBADF` once closed (suppressed in `poc-gc.supp`, as for
+`WaitReadable`), and none at all. [done 2026-12-12: on Linux,
+valgrind-clean; FreeBSD, NetBSD and OpenBSD, amd64 and i386, `gmake
+test` passing, with no warning.]
+
+### Phase 13: a child's directory, a wait that doesn't block, any pid alive [done]
+
+For poclso as well (pocls's PLAN.md, D4.2e, f, h), `UnixProcesses`
+gains (the user, 2026-12-12):
+
+- `SetDirectory(cmd, dir)`: the child `chdir`s to `dir` after setting
+  up its streams and before `exec`, so a relative program and relative
+  arguments are taken from `dir`, as after a shell's `cd`; `""` gives
+  back the caller's. A directory the child can't enter fails `Start`
+  with its `errno`, "start pwd in DIR: ...": the child now writes the
+  step it failed at with the `errno` (a `struct` of two `int`s, one
+  `write` well under `PIPE_BUF`).
+- `Poll(p, VAR done, VAR err)`: `waitpid` with `WNOHANG`; once `done`,
+  `p` is waited for, with `exited` and `status` as `Wait` sets them.
+  112 on a process already waited for. A time limit is the caller's:
+  read the pipes until they close or the time runs out (`WaitAny`),
+  then `Signal(p, kill)` and `Wait`.
+- `Alive(pid): BOOLEAN`: `kill(pid, 0)`, TRUE on success or `EPERM`
+  (another user's), FALSE on `ESRCH`; a zombie is alive. For any pid,
+  such as one a file is named for. 110 for a pid of 0 or less, which
+  `kill` takes as a group.
+
+`TestProcesses` checks `pwd` in `/`; a relative program from the
+directory; `""` back to the caller's; `ENOENT` and `ENOTDIR` with
+their text; `Poll` on `sleep` running, then done once killed, and an
+exit status; `Alive` for a running child, a zombie, this process and
+init (another user's), and not for a child waited for. Halt tests
+`HaltProcessesAlive` (110) and `HaltProcessesPolled` (112). [done
+2026-12-12: on Linux, valgrind-clean; FreeBSD, NetBSD and OpenBSD,
+amd64 and i386, `gmake test` passing.]
+
 ## Open questions
 
 - Whether `UnixProcesses` should close every descriptor above 2 in the
   child (`close_range` on Linux and FreeBSD, `closefrom` on the BSDs),
   for descriptors something else opened without close-on-exec. Not
   until a user finds one.
-- Whether a program running tasks wants a `Wait` that doesn't block
-  (`WNOHANG`, or `SIGCHLD` posting a `Tasks.Event`). When a user asks:
-  the test helpers of Phase 7 don't, since each reads a child's output
-  to its end before waiting for it.
+- ~~Whether a program running tasks wants a `Wait` that doesn't
+  block~~: decided 2026-12-12, `UnixProcesses.Poll` (`WNOHANG`), for
+  poclso (Phase 13). A `SIGCHLD` posting a `Tasks.Event` waits for a
+  user who runs tasks.
 - ~~The tests' `ReadLine` with a time limit (`TestPeers.ReadLine`)~~:
   decided 2026-11-16, `UnixFiles.WaitReadable` (Phase 7).

@@ -46,3 +46,12 @@
    fun:poll
    fun:UnixFiles.-wait-readable
 }
+
+# And so with UnixFiles.WaitAny, polling the two pipes of a process just
+# closed (pounix, 2026-12-12). Only poll, from WaitAny's C part.
+{
+   pounix-waitany-closed-descriptor
+   CoreError:FdBadUse
+   fun:poll
+   fun:UnixFiles.-wait-any
+}
