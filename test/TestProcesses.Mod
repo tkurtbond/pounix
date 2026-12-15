@@ -6,6 +6,7 @@ CONST
   (* SIGPIPE and SIG_IGN, the same on Linux and the BSDs: for this test
      only, to ignore SIGPIPE as a server does *)
   SIGPIPE = 13; SIGIGN = 1;
+  SIGINT = 2; SIGQUIT = 3;
 
 VAR
   err: UnixErrors.Error;
@@ -17,6 +18,7 @@ VAR
   ok, ready, done: BOOLEAN;
   fds: ARRAY 3 OF LONGINT;
   readyAll: ARRAY 3 OF BOOLEAN;
+  before, after: SYSTEM.ADDRESS;
 
 PROCEDURE ["C", "signal"] CSignal(sig: SYSTEM.INT32; handler: SYSTEM.ADDRESS): SYSTEM.ADDRESS;
 
@@ -186,6 +188,27 @@ BEGIN
   Check.Check(UnixProcesses.Start(cmd, q, err) & UnixProcesses.Signal(q, UnixProcesses.kill, err)
     & UnixProcesses.Wait(q, err) & ~q.exited & (q.status = UnixProcesses.kill),
     "Signal kill: sleep ends by SIGKILL");
+
+  (* IgnoreInterrupts and RestoreInterrupts: SIGINT and SIGQUIT sent
+     to this process do nothing, a child started meanwhile has them at
+     their defaults, and they are given back as they were (each looked
+     at by setting it to SIG_IGN and back) *)
+  before := CSignal(SIGINT, SIGIGN); IF CSignal(SIGINT, before) = 0 THEN END;
+  UnixProcesses.IgnoreInterrupts; UnixProcesses.IgnoreInterrupts;
+  Check.Check(Run(Sh("kill -INT $PPID && kill -QUIT $PPID"), p) & p.exited & (p.status = 0),
+    "IgnoreInterrupts: SIGINT and SIGQUIT to this process do nothing");
+  (* sleep, not sh, which on OpenBSD exits 130 on SIGINT *)
+  cmd := UnixProcesses.NewCommand("sleep"); UnixProcesses.Add(cmd, "30");
+  Check.Check(UnixProcesses.Start(cmd, p, err) & UnixProcesses.Signal(p, UnixProcesses.interrupt, err)
+    & UnixProcesses.Wait(p, err) & ~p.exited & (p.status = UnixProcesses.interrupt),
+    "IgnoreInterrupts: a child ends by SIGINT");
+  after := CSignal(SIGQUIT, SIGIGN);
+  Check.Check(after = SIGIGN, "IgnoreInterrupts: SIGQUIT ignored");
+  UnixProcesses.RestoreInterrupts; UnixProcesses.RestoreInterrupts;
+  after := CSignal(SIGINT, SIGIGN); IF CSignal(SIGINT, after) = 0 THEN END;
+  Check.Check(after = before, "RestoreInterrupts: SIGINT as it was");
+  after := CSignal(SIGQUIT, SIGIGN); IF CSignal(SIGQUIT, after) = 0 THEN END;
+  Check.Check(after # SIGIGN, "RestoreInterrupts: SIGQUIT no longer ignored");
 
   (* SetDirectory: pwd in /, a relative program taken from the
      directory, and back to the caller's *)

@@ -215,6 +215,11 @@ IF UnixProcesses.Start(cmd, p, err) & UnixProcesses.Wait(p, err) & p.exited & (p
   process already waited for halts. **`Signal(p, sig, VAR err)`**
   sends `interrupt`, `terminate` or `kill` (read-only variables from
   the C part) to a process not yet waited for.
+- **`IgnoreInterrupts` and `RestoreInterrupts`** (Phase 14): the
+  caller ignores `SIGINT` and `SIGQUIT` while it waits for a child
+  that has the terminal, as `system(3)` does, keeping their actions
+  (`sigaction`) to give back; a child started meanwhile gets the kept
+  actions back before `exec`.
 - No finalizer: a `Process` dropped unwaited leaves a zombie and open
   pipes, as a descriptor dropped unclosed does in posockets (its
   "Sockets and closing"). Whoever started it waits for it.
@@ -587,6 +592,30 @@ init (another user's), and not for a child waited for. Halt tests
 `HaltProcessesAlive` (110) and `HaltProcessesPolled` (112). [done
 2026-12-12: on Linux, valgrind-clean; FreeBSD, NetBSD and OpenBSD,
 amd64 and i386, `gmake test` passing.]
+
+### Phase 14: interrupts ignored while a child has the terminal [done]
+
+For poroff's addbib, whose C ignores `SIGINT` and `SIGQUIT` while the
+editor runs, so a ^C there ends the editor and not addbib (poroff's
+PLAN.md, Phase 13.2, chunk 3; the user's #1b, 2026-12-14),
+`UnixProcesses` gains `IgnoreInterrupts` and `RestoreInterrupts`. The
+first sets both to `SIG_IGN` with `sigaction`, keeping their actions
+(a handler, such as poc's `StopRequests`, or `SIG_DFL`); the second
+gives them back. Each does nothing a second time. A child started
+between them has the kept actions set again in the child before
+`exec` (`sigaction` is async-signal-safe), so it is interruptible
+when the caller was.
+
+`TestProcesses` checks that `kill -INT` and `kill -QUIT` from a child
+to this process do nothing while ignored; that a child then ends by
+`SIGINT` (`sleep`, sent `interrupt`: OpenBSD's `sh` exits 130 on a
+`SIGINT` rather than dying of it, even at its default); that
+`SIGQUIT` is `SIG_IGN` meanwhile; and that after `RestoreInterrupts`
+`SIGINT`'s action is what it was and `SIGQUIT`'s is no longer
+`SIG_IGN`. [done 2026-12-14: on Linux, poc 0.20.0, valgrind-clean;
+on FreeBSD (amd64, arm64), NetBSD and OpenBSD (amd64, i386) and
+sadric (Linux, arm64), `gmake test` passing, and installed there
+from an archive of the working tree.]
 
 ## Open questions
 

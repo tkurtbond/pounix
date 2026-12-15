@@ -15,7 +15,8 @@ MODULE UnixProcesses; (* Programs run as child processes *)
 
    The child gets SIGPIPE back at its default, though the caller may
    ignore it (posockets' Sockets.IgnoreBrokenPipe), and an empty signal
-   mask. No descriptor UnixProcesses opens reaches a later child.
+   mask, and SIGINT and SIGQUIT as they were before IgnoreInterrupts.
+   No descriptor UnixProcesses opens reaches a later child.
 
    A Process has no finalizer: one dropped unwaited for stays a zombie,
    and its pipes stay open, as a descriptor dropped unclosed does.
@@ -80,6 +81,8 @@ PROCEDURE ["C", "UnixProcesses.-start"] CStart(VAR args: ARRAY OF CHAR;
 PROCEDURE ["C", "UnixProcesses.-wait"] CWait(pid: SYSTEM.INT64; noHang: SYSTEM.INT32;
   VAR done, exited, status: SYSTEM.INT32): SYSTEM.INT32;
 PROCEDURE ["C", "UnixProcesses.-alive"] CAlive(pid: SYSTEM.INT64): SYSTEM.INT32;
+PROCEDURE ["C", "UnixProcesses.-ignore-interrupts"] CIgnoreInterrupts;
+PROCEDURE ["C", "UnixProcesses.-restore-interrupts"] CRestoreInterrupts;
 PROCEDURE ["C", "UnixProcesses.-kill"] CKill(pid: SYSTEM.INT64;
   sig: SYSTEM.INT32): SYSTEM.INT32;
 
@@ -290,6 +293,21 @@ BEGIN
   UnixErrors.Clear(err);
   RETURN TRUE
 END Signal;
+
+(* Ignores SIGINT and SIGQUIT in this process, keeping what they did,
+   while it waits for a child that has the terminal, such as an editor,
+   so a ^C or ^\ typed there ends the child alone, as system(3) does.
+   A child started meanwhile gets them as they were. A second call
+   before RestoreInterrupts does nothing. *)
+PROCEDURE IgnoreInterrupts*;
+BEGIN CIgnoreInterrupts
+END IgnoreInterrupts;
+
+(* Gives SIGINT and SIGQUIT back what they did before IgnoreInterrupts;
+   nothing if they aren't being ignored by it. *)
+PROCEDURE RestoreInterrupts*;
+BEGIN CRestoreInterrupts
+END RestoreInterrupts;
 
 (* Closes p's in, if open, so the child reads the end of its input. *)
 PROCEDURE CloseInput*(p: Process);

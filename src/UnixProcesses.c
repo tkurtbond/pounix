@@ -32,6 +32,40 @@ int32_t unixprocesses_wait(int64_t pid, int32_t nohang, int32_t *done,
     int32_t *exited, int32_t *status) NAME("wait");
 int32_t unixprocesses_kill(int64_t pid, int32_t sig) NAME("kill");
 int32_t unixprocesses_alive(int64_t pid) NAME("alive");
+void unixprocesses_ignore_interrupts(void) NAME("ignore-interrupts");
+void unixprocesses_restore_interrupts(void) NAME("restore-interrupts");
+
+/* SIGINT's and SIGQUIT's actions before ignore_interrupts, while
+   ignoring is set: restored by restore_interrupts, and in each child
+   started meanwhile, as system(3) does. */
+static struct sigaction saved_int, saved_quit;
+static int ignoring;
+
+/* Ignores SIGINT and SIGQUIT, keeping their actions; nothing if they
+   are already ignored this way. */
+void unixprocesses_ignore_interrupts(void)
+{
+	struct sigaction ign;
+
+	if (ignoring)
+		return;
+	memset(&ign, 0, sizeof ign);
+	ign.sa_handler = SIG_IGN;
+	sigemptyset(&ign.sa_mask);
+	sigaction(SIGINT, &ign, &saved_int);
+	sigaction(SIGQUIT, &ign, &saved_quit);
+	ignoring = 1;
+}
+
+/* Gives SIGINT and SIGQUIT back the actions ignore_interrupts kept. */
+void unixprocesses_restore_interrupts(void)
+{
+	if (!ignoring)
+		return;
+	sigaction(SIGINT, &saved_int, NULL);
+	sigaction(SIGQUIT, &saved_quit, NULL);
+	ignoring = 0;
+}
 
 /* The signal named by which: interrupt, terminate, kill. */
 int32_t unixprocesses_signal_value(int32_t which)
@@ -183,6 +217,12 @@ int32_t unixprocesses_start(const char *args, int64_t len, int32_t count,
 		}
 		/* an ignored signal stays ignored across exec */
 		signal(SIGPIPE, SIG_DFL);
+		/* and the caller's ignore_interrupts is its own, not the
+		   child's: a handler kept returns to its default at exec */
+		if (ignoring) {
+			sigaction(SIGINT, &saved_int, NULL);
+			sigaction(SIGQUIT, &saved_quit, NULL);
+		}
 		sigemptyset(&none);
 		sigprocmask(SIG_SETMASK, &none, NULL);
 		execvp(argv[0], argv);

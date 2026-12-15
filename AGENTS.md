@@ -49,6 +49,8 @@ Phases 12 and 13 (2026-12-12, on Linux and the BSDs): for poclso, pocls in
 Oberon-2 (pocls's PLAN.md, D4.2), `UnixFiles.Status`, `LinkStatus`,
 `MakeDirectory`, `RemoveDirectory`, `CurrentDirectory`, `Executable`,
 `WaitAny`, and `UnixProcesses.SetDirectory`, `Poll`, `Alive`.
+Phase 14 (2026-12-14, on Linux): `UnixProcesses.IgnoreInterrupts`
+and `RestoreInterrupts`, for poroff's addbib.
 
 **poc 0.14.0** (`/usr/bin/poc`). pounix needs nothing beyond poc's
 runtime and libc.
