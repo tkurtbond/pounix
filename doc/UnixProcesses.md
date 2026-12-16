@@ -14,7 +14,7 @@ IF UnixProcesses.Start(cmd, p, err) & UnixProcesses.Wait(p, err)
   & p.exited & (p.status = 0) THEN ...
 ```
 
-The child gets SIGPIPE back at its default, though the caller may ignore it (posockets' Sockets.IgnoreBrokenPipe), and an empty signal mask. No descriptor UnixProcesses opens reaches a later child.
+The child gets SIGPIPE back at its default, though the caller may ignore it (posockets' Sockets.IgnoreBrokenPipe), and an empty signal mask, and SIGINT and SIGQUIT as they were before IgnoreInterrupts. No descriptor UnixProcesses opens reaches a later child.
 
 A Process has no finalizer: one dropped unwaited for stays a zombie, and its pipes stay open, as a descriptor dropped unclosed does. Whoever starts a process waits for it, and closes its pipes.
 
@@ -149,6 +149,14 @@ PROCEDURE Alive*(pid: LONGINT): BOOLEAN;
 
 Whether a process pid exists, any process, not only one this program started: though it may be another user's, which this one may not signal; and a zombie, ended but not yet waited for by its parent, counts. Such as to tell whether the program that left a file named for its pid is still running. Halts for a pid of 0 or less, which name groups of processes.
 
+#### Times
+
+```oberon
+PROCEDURE Times*(VAR user, sys: LONGINT; VAR err: UnixErrors.Error): BOOLEAN;
+```
+
+The processor time this process has used so far, in microseconds: user in the program itself, sys in the system on its behalf; its children's not counted. For a program that times its own work, as poroff's hunt -m does, taking the difference of two calls.
+
 #### Signal
 
 ```oberon
@@ -156,6 +164,22 @@ PROCEDURE Signal*(p: Process; sig: INTEGER; VAR err: UnixErrors.Error): BOOLEAN;
 ```
 
 Sends p the signal sig: interrupt, terminate or kill. Halts if p was already waited for, since its pid may now be another process's.
+
+#### IgnoreInterrupts
+
+```oberon
+PROCEDURE IgnoreInterrupts*;
+```
+
+Ignores SIGINT and SIGQUIT in this process, keeping what they did, while it waits for a child that has the terminal, such as an editor, so a ^C or ^\ typed there ends the child alone, as system(3) does. A child started meanwhile gets them as they were. A second call before RestoreInterrupts does nothing.
+
+#### RestoreInterrupts
+
+```oberon
+PROCEDURE RestoreInterrupts*;
+```
+
+Gives SIGINT and SIGQUIT back what they did before IgnoreInterrupts; nothing if they aren't being ignored by it.
 
 #### CloseInput
 

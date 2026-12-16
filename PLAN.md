@@ -617,6 +617,27 @@ on FreeBSD (amd64, arm64), NetBSD and OpenBSD (amd64, i386) and
 sadric (Linux, arm64), `gmake test` passing, and installed there
 from an archive of the working tree.]
 
+### Phase 15: a process's own processor time, user and system
+
+For poroff's `hunt -m`, which times each query as the C's `tick.c`
+does with `times()` (poroff's PLAN.md, Phase 13.2, chunk 1, the
+user's #4a, finished by #1a on 2026-12-15), `UnixProcesses` gains
+`Times(VAR user, sys, VAR err)`: `getrusage(RUSAGE_SELF)`, this
+process's own processor time in the program and in the system,
+in microseconds, its children's not counted. `getrusage` rather than
+`times()`, whose clock ticks vary by system (`sysconf(_SC_CLK_TCK)`);
+`RUSAGE_SELF` is POSIX, on Linux and the BSDs. pounix has no
+`Duration` (it doesn't import poDateTime), so the times are
+`LONGINT`s.
+
+`TestProcesses` checks that a loop computing adds at least 20 ms of
+user time, more than of system time, and that reading 1 MB at a time
+from `/dev/zero` adds at least 20 ms of system time, each within five
+seconds. The check against a mutation (user and system swapped in the
+C) fails the first; the second compares no user time, since under
+valgrind its own work on each read is counted as this process's user
+time (seen 2026-12-15, the reads 1 MB or 16 MB).
+
 ## Open questions
 
 - Whether `UnixProcesses` should close every descriptor above 2 in the

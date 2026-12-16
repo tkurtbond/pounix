@@ -81,6 +81,7 @@ PROCEDURE ["C", "UnixProcesses.-start"] CStart(VAR args: ARRAY OF CHAR;
 PROCEDURE ["C", "UnixProcesses.-wait"] CWait(pid: SYSTEM.INT64; noHang: SYSTEM.INT32;
   VAR done, exited, status: SYSTEM.INT32): SYSTEM.INT32;
 PROCEDURE ["C", "UnixProcesses.-alive"] CAlive(pid: SYSTEM.INT64): SYSTEM.INT32;
+PROCEDURE ["C", "UnixProcesses.-times"] CTimes(VAR user, sys: SYSTEM.INT64): SYSTEM.INT32;
 PROCEDURE ["C", "UnixProcesses.-ignore-interrupts"] CIgnoreInterrupts;
 PROCEDURE ["C", "UnixProcesses.-restore-interrupts"] CRestoreInterrupts;
 PROCEDURE ["C", "UnixProcesses.-kill"] CKill(pid: SYSTEM.INT64;
@@ -276,6 +277,24 @@ BEGIN
   ASSERT(pid > 0, AssertArgument);
   RETURN CAlive(pid) # 0
 END Alive;
+
+(* The processor time this process has used so far, in microseconds:
+   user in the program itself, sys in the system on its behalf; its
+   children's not counted. For a program that times its own work, as
+   poroff's hunt -m does, taking the difference of two calls. *)
+PROCEDURE Times*(VAR user, sys: LONGINT; VAR err: UnixErrors.Error): BOOLEAN;
+  VAR r: SYSTEM.INT32; u, s: SYSTEM.INT64;
+BEGIN
+  r := CTimes(u, s);
+  IF r # 0 THEN
+    user := 0; sys := 0;
+    UnixErrors.SetSystem(err, r, "getrusage");
+    RETURN FALSE
+  END;
+  user := SYSTEM.VAL(LONGINT, u); sys := SYSTEM.VAL(LONGINT, s);
+  UnixErrors.Clear(err);
+  RETURN TRUE
+END Times;
 
 (* Sends p the signal sig: interrupt, terminate or kill. Halts if p was
    already waited for, since its pid may now be another process's. *)

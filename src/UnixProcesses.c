@@ -1,6 +1,6 @@
 /* UnixProcesses.c -- the C part of module UnixProcesses (pounix):
    starting a program as a child process, waiting for it, signalling it.
-   POSIX (fork, chdir, execvp, waitpid, kill) and pipe2, which Linux and the
+   POSIX (fork, chdir, execvp, waitpid, kill, getrusage) and pipe2, which Linux and the
    BSDs all have (PLAN.md, "Portability").
 
    Each function returns 0 or the errno value. Labelled
@@ -14,6 +14,8 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
+#include <sys/time.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -32,6 +34,7 @@ int32_t unixprocesses_wait(int64_t pid, int32_t nohang, int32_t *done,
     int32_t *exited, int32_t *status) NAME("wait");
 int32_t unixprocesses_kill(int64_t pid, int32_t sig) NAME("kill");
 int32_t unixprocesses_alive(int64_t pid) NAME("alive");
+int32_t unixprocesses_times(int64_t *user, int64_t *sys) NAME("times");
 void unixprocesses_ignore_interrupts(void) NAME("ignore-interrupts");
 void unixprocesses_restore_interrupts(void) NAME("restore-interrupts");
 
@@ -311,4 +314,19 @@ int32_t unixprocesses_kill(int64_t pid, int32_t sig)
 int32_t unixprocesses_alive(int64_t pid)
 {
 	return kill((pid_t)pid, 0) == 0 || errno == EPERM;
+}
+
+/* The processor time this process has used, its own (not its
+   children's), in microseconds: *user in the program, *sys in the
+   system on its behalf, by getrusage, which POSIX and the BSDs have
+   (times(2) counts in clock ticks, whose rate varies). */
+int32_t unixprocesses_times(int64_t *user, int64_t *sys)
+{
+	struct rusage ru;
+
+	if (getrusage(RUSAGE_SELF, &ru) != 0)
+		return errno;
+	*user = (int64_t)ru.ru_utime.tv_sec * 1000000 + ru.ru_utime.tv_usec;
+	*sys = (int64_t)ru.ru_stime.tv_sec * 1000000 + ru.ru_stime.tv_usec;
+	return 0;
 }

@@ -51,6 +51,8 @@ Oberon-2 (pocls's PLAN.md, D4.2), `UnixFiles.Status`, `LinkStatus`,
 `WaitAny`, and `UnixProcesses.SetDirectory`, `Poll`, `Alive`.
 Phase 14 (2026-12-14, on Linux): `UnixProcesses.IgnoreInterrupts`
 and `RestoreInterrupts`, for poroff's addbib.
+Phase 15 (2026-12-15, on Linux): `UnixProcesses.Times`
+(`getrusage`), for poroff's `hunt -m`.
 
 **poc 0.14.0** (`/usr/bin/poc`). pounix needs nothing beyond poc's
 runtime and libc.
@@ -130,7 +132,8 @@ polling a closed descriptor on purpose (`WaitReadable`'s and
   list, streams `inherit`/`null`/`pipe`/`toOutput`), `Start` (fork and
   `execvp`, the errno of exec or of `chdir` for `SetDirectory` back
   through a close-on-exec pipe), `Process`, `Wait`, `Poll` (`WNOHANG`),
-  `Signal`, `CloseInput`, `Close`; `Alive` (`kill(pid, 0)`).
+  `Signal`, `CloseInput`, `Close`; `Alive` (`kill(pid, 0)`);
+  `IgnoreInterrupts`, `RestoreInterrupts`; `Times` (`getrusage`).
 - `test/`: the tests, halt tests, `RootUsers`, and the valgrind files.
 - `doc/`: the reference made by `doc/mkref.py` (`make doc`),
   committed. Edit the comments in `src/`, never the `.md`.

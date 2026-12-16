@@ -19,6 +19,8 @@ VAR
   fds: ARRAY 3 OF LONGINT;
   readyAll: ARRAY 3 OF BOOLEAN;
   before, after: SYSTEM.ADDRESS;
+  user0, sys0, user1, sys1, spin: LONGINT;
+  big: POINTER TO ARRAY OF CHAR;
 
 PROCEDURE ["C", "signal"] CSignal(sig: SYSTEM.INT32; handler: SYSTEM.ADDRESS): SYSTEM.ADDRESS;
 
@@ -312,6 +314,33 @@ BEGIN
      change a signal ignored on entry, so it survives if not *)
   Check.Check(Run(Sh("kill -PIPE $$; exit 0"), p) & ~p.exited & (p.status = SIGPIPE),
     "the child has SIGPIPE at its default, though ignored here");
+
+  (* Times: user time grows while this process computes, and system
+     time while the system works for it (reads of /dev/zero, which the
+     kernel fills); each for at most five seconds of the clock *)
+  ok := UnixProcesses.Times(user0, sys0, err);
+  Check.Check(ok & (user0 >= 0) & (sys0 >= 0) & (err.code = 0), "Times: this process's");
+  t0 := Platform.Time(); spin := 0;
+  REPEAT
+    FOR i := 1 TO 1000000 DO spin := (spin * 31 + i) MOD 1000003 END;
+    ok := UnixProcesses.Times(user1, sys1, err)
+  UNTIL ~ok OR (user1 - user0 >= 20000) OR (Platform.Time() - t0 > 5000);
+  Check.Check(ok & (user1 - user0 >= 20000) & (sys1 >= sys0)
+    & (user1 - user0 > sys1 - sys0) & (spin >= 0),
+    "Times: user time grows while computing, more than system time");
+  NEW(big, 1000000);
+  ok := UnixFiles.OpenRead("/dev/zero", {}, fd, err);
+  user0 := user1; sys0 := sys1; t0 := Platform.Time();
+  REPEAT
+    ok := ok & UnixFiles.Read(fd, big^, 0, LEN(big^), n, err)
+      & UnixProcesses.Times(user1, sys1, err)
+  UNTIL ~ok OR (sys1 - sys0 >= 20000) OR (Platform.Time() - t0 > 5000);
+  UnixFiles.Close(fd);
+  (* not compared with the user time: under valgrind its own work on
+     each read counts as this process's user time, and the check
+     above already tells the two apart *)
+  Check.Check(ok & (sys1 - sys0 >= 20000) & (user1 >= user0),
+    "Times: system time grows while the system reads for it");
 
   Check.Summary
 END TestProcesses.
