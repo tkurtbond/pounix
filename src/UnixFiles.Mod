@@ -91,6 +91,8 @@ PROCEDURE ["C", "UnixFiles.-next-name"] CNextName(dir: SYSTEM.ADDRESS;
 PROCEDURE ["C", "UnixFiles.-close-directory"] CCloseDirectory(dir: SYSTEM.ADDRESS);
 PROCEDURE ["C", "UnixFiles.-status"] CStatus(path: ARRAY OF CHAR; link: SYSTEM.INT32;
   VAR info: ARRAY OF SYSTEM.INT64): SYSTEM.INT32;
+PROCEDURE ["C", "UnixFiles.-file-status"] CFileStatus(fd: SYSTEM.INT64;
+  VAR info: ARRAY OF SYSTEM.INT64): SYSTEM.INT32;
 PROCEDURE ["C", "UnixFiles.-make-directory"] CMakeDirectory(path: ARRAY OF CHAR;
   mode: SYSTEM.INT32): SYSTEM.INT32;
 PROCEDURE ["C", "UnixFiles.-remove-directory"] CRemoveDirectory(path: ARRAY OF CHAR): SYSTEM.INT32;
@@ -148,12 +150,10 @@ BEGIN
 END Resolve;
 
 (* What stat or lstat says of path, into info. *)
-PROCEDURE StatusOf(path: ARRAY OF CHAR; link: SYSTEM.INT32; what: ARRAY OF CHAR;
-    VAR info: Info; VAR err: UnixErrors.Error): BOOLEAN;
-  VAR r: SYSTEM.INT32; v: ARRAY 7 OF SYSTEM.INT64;
+(* Puts the r and v of CStatus or CFileStatus into info: all zero if
+   r isn't 0. *)
+PROCEDURE SetInfo(r: SYSTEM.INT32; VAR v: ARRAY OF SYSTEM.INT64; VAR info: Info);
 BEGIN
-  CheckString(path);
-  r := CStatus(path, link, v);
   IF r = 0 THEN
     info.kind := SHORT(SYSTEM.VAL(LONGINT, v[0]));
     info.size := SYSTEM.VAL(LONGINT, v[1]); info.inode := SYSTEM.VAL(LONGINT, v[2]);
@@ -162,7 +162,15 @@ BEGIN
   ELSE
     info.kind := 0; info.size := 0; info.inode := 0; info.device := 0;
     info.mode := 0; info.modified := 0; info.modifiedNs := 0
-  END;
+  END
+END SetInfo;
+
+PROCEDURE StatusOf(path: ARRAY OF CHAR; link: SYSTEM.INT32; what: ARRAY OF CHAR;
+    VAR info: Info; VAR err: UnixErrors.Error): BOOLEAN;
+  VAR r: SYSTEM.INT32; v: ARRAY 7 OF SYSTEM.INT64;
+BEGIN
+  CheckString(path);
+  r := CStatus(path, link, v); SetInfo(r, v, info);
   RETURN Outcome(r, what, path, err)
 END StatusOf;
 
@@ -179,6 +187,17 @@ END Status;
 PROCEDURE LinkStatus*(path: ARRAY OF CHAR; VAR info: Info; VAR err: UnixErrors.Error): BOOLEAN;
 BEGIN RETURN StatusOf(path, 1, "lstat", info, err)
 END LinkStatus;
+
+(* As Status, of the file open as fd (fstat), such as standard input
+   (0), which has no path: when it was last modified, or whether it is
+   the same file as one named. Halts for a negative fd. *)
+PROCEDURE FileStatus*(fd: LONGINT; VAR info: Info; VAR err: UnixErrors.Error): BOOLEAN;
+  VAR r: SYSTEM.INT32; v: ARRAY 7 OF SYSTEM.INT64;
+BEGIN
+  ASSERT(fd >= 0, AssertArgument);
+  r := CFileStatus(fd, v); SetInfo(r, v, info);
+  RETURN Outcome(r, "fstat", "", err)
+END FileStatus;
 
 (* Makes the directory path, with mode, its permission bits as
    OpenWrite takes them, less the umask (mkdir): EEXIST if path

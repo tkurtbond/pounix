@@ -246,6 +246,15 @@ BEGIN
   Check.Check(~UnixFiles.LinkStatus("../build/test/files/s/missing", info, err)
     & (err.text = "lstat ../build/test/files/s/missing: No such file or directory"),
     "LinkStatus: no such file, ENOENT");
+  ok := UnixFiles.Status("../build/test/files/s/f", info, err)
+    & UnixFiles.OpenRead("../build/test/files/s/link", {}, f, err);
+  Check.Check(ok & UnixFiles.FileStatus(f, other, err) & (err.code = 0)
+    & (other.kind = UnixFiles.regular) & (other.size = 6) & (other.inode = info.inode)
+    & (other.device = info.device) & (other.mode = info.mode) & (other.modified = info.modified),
+    "FileStatus: an open file, through a link, as Status gives it");
+  IF ok THEN UnixFiles.Close(f) END;
+  Check.Check(~UnixFiles.FileStatus(f, other, err) & (err.code # 0) & (other.kind = 0),
+    "FileStatus: a closed descriptor, an error");
   Check.Check(UnixFiles.Status("../build/test/files/s", info, err) & (info.kind = UnixFiles.directory)
     & UnixFiles.Status("../build/test/files/s/fifo", info, err) & (info.kind = UnixFiles.other),
     "Status: a directory, and a FIFO, other");

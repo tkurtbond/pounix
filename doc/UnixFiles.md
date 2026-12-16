@@ -94,6 +94,14 @@ PROCEDURE LinkStatus*(path: ARRAY OF CHAR; VAR info: Info; VAR err: UnixErrors.E
 
 As Status, but of a symbolic link itself, not what it names (lstat): its kind is link. So a walk over a tree never follows one.
 
+#### FileStatus
+
+```oberon
+PROCEDURE FileStatus*(fd: LONGINT; VAR info: Info; VAR err: UnixErrors.Error): BOOLEAN;
+```
+
+As Status, of the file open as fd (fstat), such as standard input (0), which has no path: when it was last modified, or whether it is the same file as one named. Halts for a negative fd.
+
 #### MakeDirectory
 
 ```oberon

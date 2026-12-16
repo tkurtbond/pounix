@@ -51,6 +51,7 @@ int32_t unixfiles_open_directory(const char *path, int32_t options, intptr_t *di
 int32_t unixfiles_next_name(intptr_t dir, char *name, length max) NAME("next-name");
 void unixfiles_close_directory(intptr_t dir) NAME("close-directory");
 int32_t unixfiles_status(const char *path, int32_t link, int64_t *info) NAME("status");
+int32_t unixfiles_file_status(int64_t fd, int64_t *info) NAME("file-status");
 int32_t unixfiles_make_directory(const char *path, int32_t mode) NAME("make-directory");
 int32_t unixfiles_remove_directory(const char *path) NAME("remove-directory");
 int32_t unixfiles_current_directory(char *out, length max) NAME("current-directory");
@@ -307,6 +308,22 @@ void unixfiles_close_directory(intptr_t dir)
 	closedir((DIR *)dir);
 }
 
+/* Puts what st says into info, as unixfiles_status gives it: kind,
+   size, inode, device, permission bits, and the time modified in
+   seconds and nanoseconds. */
+static void fill_info(const struct stat *st, int64_t *info)
+{
+	info[0] = S_ISREG(st->st_mode) ? KIND_REGULAR
+	    : S_ISDIR(st->st_mode) ? KIND_DIRECTORY
+	    : S_ISLNK(st->st_mode) ? KIND_LINK : KIND_OTHER;
+	info[1] = (int64_t)st->st_size;
+	info[2] = (int64_t)st->st_ino;
+	info[3] = (int64_t)st->st_dev;
+	info[4] = (int64_t)(st->st_mode & 07777);
+	info[5] = (int64_t)st->st_mtim.tv_sec;
+	info[6] = (int64_t)st->st_mtim.tv_nsec;
+}
+
 /* What stat (or lstat, if link) says of path, into info: [0] its kind,
    [1] size, [2] inode, [3] device, [4] permission bits, [5] and [6] the
    time it was last modified, seconds and nanoseconds. Each as 64 bits,
@@ -322,15 +339,24 @@ int32_t unixfiles_status(const char *path, int32_t link, int64_t *info)
 	while (r != 0 && errno == EINTR);
 	if (r != 0)
 		return errno;
-	info[0] = S_ISREG(st.st_mode) ? KIND_REGULAR
-	    : S_ISDIR(st.st_mode) ? KIND_DIRECTORY
-	    : S_ISLNK(st.st_mode) ? KIND_LINK : KIND_OTHER;
-	info[1] = (int64_t)st.st_size;
-	info[2] = (int64_t)st.st_ino;
-	info[3] = (int64_t)st.st_dev;
-	info[4] = (int64_t)(st.st_mode & 07777);
-	info[5] = (int64_t)st.st_mtim.tv_sec;
-	info[6] = (int64_t)st.st_mtim.tv_nsec;
+	fill_info(&st, info);
+	return 0;
+}
+
+/* As unixfiles_status, of the file open as fd (fstat): what a program
+   reading its standard input learns of it, such as whether it is the
+   same file as one named (inode and device). */
+int32_t unixfiles_file_status(int64_t fd, int64_t *info)
+{
+	struct stat st;
+	int r;
+
+	do
+		r = fstat((int)fd, &st);
+	while (r != 0 && errno == EINTR);
+	if (r != 0)
+		return errno;
+	fill_info(&st, info);
 	return 0;
 }
 

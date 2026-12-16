@@ -638,6 +638,19 @@ C) fails the first; the second compares no user time, since under
 valgrind its own work on each read is counted as this process's user
 time (seen 2026-12-15, the reads 1 MB or 16 MB).
 
+### Phase 16: what fstat says of an open file
+
+For poroff's vfontedpr (poroff's PLAN.md, Phase 16.1, chunk 2, the
+user's #5a, 2026-12-16), which writes the time its input was last
+modified, standard input's too, as the C does through `fstat`,
+`UnixFiles` gains
+`FileStatus(fd, VAR info, VAR err)`: `fstat`, the same `Info` as
+`Status` gives. The C fills both through one `fill_info`.
+
+`TestFiles` checks that a file opened through a symbolic link gives
+the kind, size, inode, device, mode and time `Status` gives of the
+file, and that a closed descriptor is an error.
+
 ## Open questions
 
 - Whether `UnixProcesses` should close every descriptor above 2 in the

@@ -53,6 +53,8 @@ Phase 14 (2026-12-14, on Linux): `UnixProcesses.IgnoreInterrupts`
 and `RestoreInterrupts`, for poroff's addbib.
 Phase 15 (2026-12-15, on Linux): `UnixProcesses.Times`
 (`getrusage`), for poroff's `hunt -m`.
+Phase 16 (2026-12-16, on Linux): `UnixFiles.FileStatus` (`fstat`),
+for poroff's vfontedpr.
 
 **poc 0.14.0** (`/usr/bin/poc`). pounix needs nothing beyond poc's
 runtime and libc.
