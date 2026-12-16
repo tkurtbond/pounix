@@ -253,6 +253,8 @@ BEGIN
     & (other.device = info.device) & (other.mode = info.mode) & (other.modified = info.modified),
     "FileStatus: an open file, through a link, as Status gives it");
   IF ok THEN UnixFiles.Close(f) END;
+  (* valgrind's --track-fds reports this fstat as an error, deliberate
+     here: test/poc-gc.supp's testfiles-filestatus-closed. *)
   Check.Check(~UnixFiles.FileStatus(f, other, err) & (err.code # 0) & (other.kind = 0),
     "FileStatus: a closed descriptor, an error");
   Check.Check(UnixFiles.Status("../build/test/files/s", info, err) & (info.kind = UnixFiles.directory)

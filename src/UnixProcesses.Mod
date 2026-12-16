@@ -2,8 +2,9 @@ MODULE UnixProcesses; (* Programs run as child processes *)
 
 (* Runs a program with its arguments as a list, with no shell between,
    so nothing in them needs quoting; each of its standard streams
-   inherited, /dev/null, or a pipe to the caller; in the caller's
-   directory or another. A program that can't be run fails Start with
+   inherited, /dev/null, a pipe to the caller, or, for standard input,
+   an earlier child's output, as a shell's pipeline joins them; in the
+   caller's directory or another. A program that can't be run fails Start with
    its errno, not a child exiting 127.
 
    For example:
@@ -37,24 +38,14 @@ CONST
   AssertArgument = 110; AssertCommand = 111; AssertWaited = 112;
   AssertProcess = 113;
 
+  fromProcess = 4; (* standard input only: SetInputFrom *)
+
   (* what the C part's start failed at *)
   StepPipe = 1; StepFork = 2; StepDirectory = 4;
   NameLen = 256;
 
 TYPE
   Arguments = POINTER TO ARRAY OF CHAR;
-
-  (* A program, its arguments, and its standard streams. *)
-  Command* = POINTER TO CommandDesc;
-  CommandDesc* = RECORD
-    args: Arguments;      (* the program, then each argument, each
-                             ended by 0X *)
-    len, count: LONGINT;  (* bytes used in args, and strings *)
-    in, out, err: INTEGER;
-    nonBlocking: BOOLEAN;
-    dir: Arguments        (* the child's directory, ending in 0X; NIL
-                             for the caller's *)
-  END;
 
   (* A started program. in is the write end of its standard input's
      pipe, out and err the read ends of its output's and error's, -1
@@ -69,6 +60,19 @@ TYPE
     name: ARRAY NameLen OF CHAR  (* the program, for err's text *)
   END;
 
+  (* A program, its arguments, and its standard streams. *)
+  Command* = POINTER TO CommandDesc;
+  CommandDesc* = RECORD
+    args: Arguments;      (* the program, then each argument, each
+                             ended by 0X *)
+    len, count: LONGINT;  (* bytes used in args, and strings *)
+    in, out, err: INTEGER;
+    from: Process;        (* fromProcess's: whose output is the input *)
+    nonBlocking: BOOLEAN;
+    dir: Arguments        (* the child's directory, ending in 0X; NIL
+                             for the caller's *)
+  END;
+
 VAR
   (* Signals for Signal: SIGINT, SIGTERM, SIGKILL *)
   interrupt-, terminate-, kill-: INTEGER;
@@ -76,7 +80,7 @@ VAR
 PROCEDURE ["C", "UnixProcesses.-signal-value"] CSignalValue(which: SYSTEM.INT32): SYSTEM.INT32;
 PROCEDURE ["C", "UnixProcesses.-start"] CStart(VAR args: ARRAY OF CHAR;
   len: SYSTEM.INT64; count, in, out, err, nonBlocking: SYSTEM.INT32;
-  VAR dir: ARRAY OF CHAR; VAR pid: SYSTEM.INT64; VAR fds: ARRAY OF SYSTEM.INT64;
+  inFd: SYSTEM.INT64; VAR dir: ARRAY OF CHAR; VAR pid: SYSTEM.INT64; VAR fds: ARRAY OF SYSTEM.INT64;
   VAR step: SYSTEM.INT32): SYSTEM.INT32;
 PROCEDURE ["C", "UnixProcesses.-wait"] CWait(pid: SYSTEM.INT64; noHang: SYSTEM.INT32;
   VAR done, exited, status: SYSTEM.INT32): SYSTEM.INT32;
@@ -124,7 +128,7 @@ PROCEDURE NewCommand*(program: ARRAY OF CHAR): Command;
 BEGIN
   ASSERT(program[0] # 0X, AssertCommand);
   NEW(cmd); NEW(cmd.args, 256); cmd.len := 0; cmd.count := 0;
-  cmd.in := inherit; cmd.out := inherit; cmd.err := inherit;
+  cmd.in := inherit; cmd.out := inherit; cmd.err := inherit; cmd.from := NIL;
   cmd.nonBlocking := FALSE; cmd.dir := NIL;
   AddString(cmd, program);
   RETURN cmd
@@ -143,8 +147,22 @@ END Add;
 PROCEDURE SetInput*(cmd: Command; mode: INTEGER);
 BEGIN
   CheckCommand(cmd); ASSERT((mode >= inherit) & (mode <= pipe), AssertArgument);
-  cmd.in := mode
+  cmd.in := mode; cmd.from := NIL
 END SetInput;
+
+(* The child's standard input is p's output, read directly, as the
+   next command of a shell's pipeline reads it: p must have been
+   started with its output a pipe (SetOutput(..., pipe)). A
+   successful Start closes the caller's end, p.out becoming -1, so p's
+   output goes to the child alone, and so the command can be started
+   only once. The child reads it blocking, though p's pipes are
+   non-blocking. Halts if p is NIL, or its out is closed. *)
+PROCEDURE SetInputFrom*(cmd: Command; p: Process);
+BEGIN
+  CheckCommand(cmd); ASSERT(p # NIL, AssertProcess);
+  ASSERT(p.out >= 0, AssertArgument);
+  cmd.in := fromProcess; cmd.from := p
+END SetInputFrom;
 
 (* What the child's standard output is: inherit, null or pipe. *)
 PROCEDURE SetOutput*(cmd: Command; mode: INTEGER);
@@ -187,21 +205,26 @@ END SetDirectory;
 
 (* Starts cmd's program, as p: FALSE, with err and p NIL, if it can't,
    such as for a program not found (ENOENT) or not executable
-   (EACCES). *)
+   (EACCES). Halts if cmd's input is from a process whose out is
+   closed (SetInputFrom). *)
 PROCEDURE Start*(cmd: Command; VAR p: Process; VAR err: UnixErrors.Error): BOOLEAN;
-  VAR r, step, nb: SYSTEM.INT32; pid: SYSTEM.INT64; fds: ARRAY 3 OF SYSTEM.INT64;
+  VAR r, step, nb: SYSTEM.INT32; pid, inFd: SYSTEM.INT64; fds: ARRAY 3 OF SYSTEM.INT64;
     what: ARRAY 2 * NameLen + 16 OF CHAR; none: ARRAY 1 OF CHAR;
 BEGIN
   CheckCommand(cmd);
   IF cmd.nonBlocking THEN nb := 1 ELSE nb := 0 END;
+  inFd := -1;
+  IF cmd.in = fromProcess THEN
+    ASSERT(cmd.from.out >= 0, AssertArgument); inFd := cmd.from.out
+  END;
   pid := 0; step := 0;
   none[0] := 0X;
   IF cmd.dir = NIL THEN
     r := CStart(cmd.args^, cmd.len, SYSTEM.VAL(SYSTEM.INT32, cmd.count),
-      cmd.in, cmd.out, cmd.err, nb, none, pid, fds, step)
+      cmd.in, cmd.out, cmd.err, nb, inFd, none, pid, fds, step)
   ELSE
     r := CStart(cmd.args^, cmd.len, SYSTEM.VAL(SYSTEM.INT32, cmd.count),
-      cmd.in, cmd.out, cmd.err, nb, cmd.dir^, pid, fds, step)
+      cmd.in, cmd.out, cmd.err, nb, inFd, cmd.dir^, pid, fds, step)
   END;
   IF r # 0 THEN
     p := NIL;
@@ -213,6 +236,9 @@ BEGIN
     END;
     UnixErrors.SetSystem(err, r, what);
     RETURN FALSE
+  END;
+  IF cmd.in = fromProcess THEN
+    UnixFiles.Close(cmd.from.out); cmd.from.out := -1
   END;
   NEW(p);
   p.pid := SYSTEM.VAL(LONGINT, pid);

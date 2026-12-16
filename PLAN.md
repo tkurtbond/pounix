@@ -649,7 +649,34 @@ modified, standard input's too, as the C does through `fstat`,
 
 `TestFiles` checks that a file opened through a symbolic link gives
 the kind, size, inode, device, mode and time `Status` gives of the
-file, and that a closed descriptor is an error.
+file, and that a closed descriptor is an error. valgrind's
+`--track-fds` reports that last fstat as an error (3.27.1); it is
+deliberate, and `test/poc-gc.supp` suppresses that one call
+(2026-12-16).
+
+### Phase 17: a child's input from an earlier child's output
+
+For poroff's vgrind (poroff's PLAN.md, Phase 16.1, chunk 3, the
+user's #1a, 2026-12-16), which runs `vfontedpr | troff | dpost | lp`
+as its shell script did, `UnixProcesses` gains
+`SetInputFrom(cmd, p)`: the child's standard input is the read end of
+`p`'s output pipe, lifted into place in the child as the other
+streams are, so a pipeline needs no shell and no copying by the
+parent. A successful `Start` closes the parent's end and sets `p.out`
+to -1, so the earlier child sees end of file and SIGPIPE as in a
+shell's pipeline; a failed `Start` leaves it to the caller. pounix
+makes its pipes non-blocking for the parent's `Poll` and `WaitAny`;
+the child's standard input has `O_NONBLOCK` cleared, since a filter
+reads it blocking. `SetInput` takes back a `SetInputFrom`.
+`SetInputFrom` halts (110) for a process whose output isn't a pipe
+still open.
+
+`TestProcesses` checks `printf | sort | cat`, an earlier child that
+writes after a pause read by one that blocks (the check fails with the
+`O_NONBLOCK` clearing taken out, 2026-12-16), and that a failed
+`Start` leaves the output open to the caller; `HaltProcessesFrom`
+the halt. valgrind is clean on Linux, and the tests pass on the five
+x86 BSD hosts (2026-12-16).
 
 ## Open questions
 

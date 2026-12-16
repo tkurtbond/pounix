@@ -11,7 +11,7 @@ CONST
 VAR
   err: UnixErrors.Error;
   cmd: UnixProcesses.Command;
-  p, q: UnixProcesses.Process;
+  p, q, r: UnixProcesses.Process;
   text, expected: ARRAY 256 OF CHAR;
   quote, nl: ARRAY 2 OF CHAR;
   n, t0, fd, count, pid, i: LONGINT;
@@ -309,6 +309,48 @@ BEGIN
     "WaitAny: a descriptor not open fails");
   Check.Check(UnixFiles.WaitAny(fds, 0, 0, readyAll, count, err) & (count = 0),
     "WaitAny: none to wait on");
+
+  (* SetInputFrom: printf | sort | cat, each reading the one before's
+     output directly, the caller's ends closed as each starts *)
+  cmd := Sh("printf 'b\na\n'"); UnixProcesses.SetOutput(cmd, UnixProcesses.pipe);
+  ok := UnixProcesses.Start(cmd, p, err);
+  cmd := UnixProcesses.NewCommand("sort"); UnixProcesses.SetInputFrom(cmd, p);
+  UnixProcesses.SetOutput(cmd, UnixProcesses.pipe);
+  ok := ok & UnixProcesses.Start(cmd, q, err) & (p.out = -1) & (q.out >= 0);
+  Check.Check(ok, "SetInputFrom: sort started, printf's output closed here");
+  cmd := UnixProcesses.NewCommand("cat"); UnixProcesses.SetInputFrom(cmd, q);
+  UnixProcesses.SetOutput(cmd, UnixProcesses.pipe);
+  expected := "a"; Append(nl, expected); Append("b", expected); Append(nl, expected);
+  Check.Check(ok & UnixProcesses.Start(cmd, r, err) & (q.out = -1) & ~ChildHas(r.out)
+    & ReadAll(r.out, text) & (text = expected)
+    & UnixProcesses.Wait(p, err) & p.exited & (p.status = 0)
+    & UnixProcesses.Wait(q, err) & q.exited & (q.status = 0)
+    & UnixProcesses.Wait(r, err) & r.exited & (r.status = 0),
+    "SetInputFrom: printf | sort | cat gives a, b, each exiting 0");
+  UnixProcesses.Close(p); UnixProcesses.Close(q); UnixProcesses.Close(r);
+  (* an earlier child's non-blocking pipe is read blocking: cat, given
+     nothing yet, would fail with EAGAIN *)
+  cmd := Sh("sleep 1; echo late"); UnixProcesses.SetOutput(cmd, UnixProcesses.pipe);
+  UnixProcesses.SetNonBlockingPipes(cmd, TRUE);
+  ok := UnixProcesses.Start(cmd, p, err);
+  cmd := UnixProcesses.NewCommand("cat"); UnixProcesses.SetInputFrom(cmd, p);
+  UnixProcesses.SetOutput(cmd, UnixProcesses.pipe);
+  expected := "late"; Append(nl, expected);
+  Check.Check(ok & UnixProcesses.Start(cmd, q, err) & ReadAll(q.out, text) & (text = expected)
+    & UnixProcesses.Wait(q, err) & q.exited & (q.status = 0)
+    & UnixProcesses.Wait(p, err) & p.exited & (p.status = 0),
+    "SetInputFrom: a non-blocking pipe read blocking");
+  UnixProcesses.Close(p); UnixProcesses.Close(q);
+  (* a Start that fails leaves the earlier's output open *)
+  cmd := Sh("echo kept"); UnixProcesses.SetOutput(cmd, UnixProcesses.pipe);
+  ok := UnixProcesses.Start(cmd, p, err);
+  cmd := UnixProcesses.NewCommand("pounix-no-such-program"); UnixProcesses.SetInputFrom(cmd, p);
+  expected := "kept"; Append(nl, expected);
+  Check.Check(ok & ~UnixProcesses.Start(cmd, q, err) & (err.code = UnixErrors.ENOENT)
+    & (p.out >= 0) & ReadAll(p.out, text) & (text = expected)
+    & UnixProcesses.Wait(p, err),
+    "SetInputFrom: a failed Start leaves the output to the caller");
+  UnixProcesses.Close(p);
 
   (* SIGPIPE, ignored here, is the default in the child: sh can't
      change a signal ignored on entry, so it survives if not *)

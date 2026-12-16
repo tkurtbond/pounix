@@ -55,3 +55,16 @@
    fun:poll
    fun:UnixFiles.-wait-any
 }
+
+# Not the collector's: TestFiles.Paths calls FileStatus on a descriptor
+# it has just closed, to see fstat's error come back, and valgrind's
+# --track-fds reports that as an error (3.27.1, 2026-12-16). Only that
+# call is suppressed.
+{
+   testfiles-filestatus-closed
+   CoreError:FdBadUse
+   fun:fstat
+   fun:UnixFiles.-file-status
+   fun:UnixFiles.FileStatus
+   fun:TestFiles.Paths
+}

@@ -55,6 +55,9 @@ Phase 15 (2026-12-15, on Linux): `UnixProcesses.Times`
 (`getrusage`), for poroff's `hunt -m`.
 Phase 16 (2026-12-16, on Linux): `UnixFiles.FileStatus` (`fstat`),
 for poroff's vfontedpr.
+Phase 17 (2026-12-16, on Linux and the five x86 BSD hosts):
+`UnixProcesses.SetInputFrom`, a
+child's input from an earlier child's output, for poroff's vgrind.
 
 **poc 0.14.0** (`/usr/bin/poc`). pounix needs nothing beyond poc's
 runtime and libc.
