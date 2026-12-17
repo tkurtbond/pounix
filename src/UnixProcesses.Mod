@@ -39,6 +39,7 @@ CONST
   AssertProcess = 113;
 
   fromProcess = 4; (* standard input only: SetInputFrom *)
+  fromFile = 5;    (* standard input only: SetInputFile *)
 
   (* what the C part's start failed at *)
   StepPipe = 1; StepFork = 2; StepDirectory = 4;
@@ -68,6 +69,7 @@ TYPE
     len, count: LONGINT;  (* bytes used in args, and strings *)
     in, out, err: INTEGER;
     from: Process;        (* fromProcess's: whose output is the input *)
+    file: LONGINT;        (* fromFile's: the caller's descriptor *)
     nonBlocking: BOOLEAN;
     dir: Arguments        (* the child's directory, ending in 0X; NIL
                              for the caller's *)
@@ -129,6 +131,7 @@ BEGIN
   ASSERT(program[0] # 0X, AssertCommand);
   NEW(cmd); NEW(cmd.args, 256); cmd.len := 0; cmd.count := 0;
   cmd.in := inherit; cmd.out := inherit; cmd.err := inherit; cmd.from := NIL;
+  cmd.file := -1;
   cmd.nonBlocking := FALSE; cmd.dir := NIL;
   AddString(cmd, program);
   RETURN cmd
@@ -163,6 +166,17 @@ BEGIN
   ASSERT(p.out >= 0, AssertArgument);
   cmd.in := fromProcess; cmd.from := p
 END SetInputFrom;
+
+(* The child's standard input is fd, a descriptor the caller opened,
+   such as a terminal's from OpenRead("/dev/tty"): the child gets its
+   own copy, reading on from where the caller's offset is, and the
+   caller keeps fd open, and closes it when done. Its flags are left
+   as the caller has them. Halts if fd is negative. *)
+PROCEDURE SetInputFile*(cmd: Command; fd: LONGINT);
+BEGIN
+  CheckCommand(cmd); ASSERT(fd >= 0, AssertArgument);
+  cmd.in := fromFile; cmd.from := NIL; cmd.file := fd
+END SetInputFile;
 
 (* What the child's standard output is: inherit, null or pipe. *)
 PROCEDURE SetOutput*(cmd: Command; mode: INTEGER);
@@ -216,6 +230,7 @@ BEGIN
   inFd := -1;
   IF cmd.in = fromProcess THEN
     ASSERT(cmd.from.out >= 0, AssertArgument); inFd := cmd.from.out
+  ELSIF cmd.in = fromFile THEN inFd := cmd.file
   END;
   pid := 0; step := 0;
   none[0] := 0X;

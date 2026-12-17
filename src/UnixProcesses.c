@@ -23,7 +23,8 @@
 #define NAME(n) __asm__("UnixProcesses.-" n)
 
 /* UnixProcesses.Mod's modes for a stream, and what start failed at */
-enum { INHERIT = 0, NUL = 1, PIPE = 2, TO_OUTPUT = 3, FROM_FD = 4 };
+enum { INHERIT = 0, NUL = 1, PIPE = 2, TO_OUTPUT = 3, FROM_FD = 4,
+    FROM_FILE = 5 };
 enum { STEP_PIPE = 1, STEP_FORK = 2, STEP_EXEC = 3, STEP_DIRECTORY = 4 };
 
 int32_t unixprocesses_signal_value(int32_t which) NAME("signal-value");
@@ -137,9 +138,10 @@ static int child_lift(int d, int report)
 
 /* Starts the program args[0] with the count arguments in args, each
    ended by a 0 byte, len bytes in all, its standard streams as in, out
-   and err say (in from infd if in is FROM_FD: an earlier child's
-   output), in the directory dir unless it is "". *pid is the child's,
-   fds[0..2] the parent's ends of its pipes (-1 for none). Fails with the errno value and *step: a pipe,
+   and err say (in from infd if in is FROM_FD, an earlier child's
+   output, or FROM_FILE, a descriptor the caller opened), in the
+   directory dir unless it is "". *pid is the child's, fds[0..2] the
+   parent's ends of its pipes (-1 for none). Fails with the errno value and *step: a pipe,
    fork, the child's directory, or its setup or exec, whose errno comes
    back through a close-on-exec pipe (a write of one struct failure,
    far less than PIPE_BUF, so whole). */
@@ -195,7 +197,7 @@ int32_t unixprocesses_start(const char *args, int64_t len, int32_t count,
 		report[1] = child_lift(report[1], report[1]);
 		for (j = 0; j < 3; j++)
 			mine[j] = child_lift(mine[j], report[1]);
-		if (modes[0] == FROM_FD)
+		if (modes[0] == FROM_FD || modes[0] == FROM_FILE)
 			mine[0] = child_lift((int)infd, report[1]);
 		if (modes[0] == NUL || modes[1] == NUL || modes[2] == NUL) {
 			nul = open("/dev/null", O_RDWR | O_CLOEXEC);
@@ -204,7 +206,8 @@ int32_t unixprocesses_start(const char *args, int64_t len, int32_t count,
 			nul = child_lift(nul, report[1]);
 		}
 		for (j = 0; j < 3; j++)
-			if (modes[j] == PIPE || modes[j] == FROM_FD)
+			if (modes[j] == PIPE || modes[j] == FROM_FD ||
+			    modes[j] == FROM_FILE)
 				child_stream(mine[j], j, report[1]);
 			else if (modes[j] == NUL)
 				child_stream(nul, j, report[1]);
@@ -212,7 +215,9 @@ int32_t unixprocesses_start(const char *args, int64_t len, int32_t count,
 				child_stream(1, 2, report[1]);
 		/* the earlier child's pipe may be the caller's
 		   non-blocking one: its status flags are shared, and
-		   the caller closes its end, so they are this child's */
+		   the caller closes its end, so they are this child's;
+		   a FROM_FILE descriptor's flags are the caller's, and
+		   are left as they are */
 		if (modes[0] == FROM_FD) {
 			int fl = fcntl(0, F_GETFL);
 

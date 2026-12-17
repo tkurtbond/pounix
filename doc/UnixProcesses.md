@@ -93,6 +93,14 @@ PROCEDURE SetInputFrom*(cmd: Command; p: Process);
 
 The child's standard input is p's output, read directly, as the next command of a shell's pipeline reads it: p must have been started with its output a pipe (SetOutput(..., pipe)). A successful Start closes the caller's end, p.out becoming -1, so p's output goes to the child alone, and so the command can be started only once. The child reads it blocking, though p's pipes are non-blocking. Halts if p is NIL, or its out is closed.
 
+#### SetInputFile
+
+```oberon
+PROCEDURE SetInputFile*(cmd: Command; fd: LONGINT);
+```
+
+The child's standard input is fd, a descriptor the caller opened, such as a terminal's from OpenRead("/dev/tty"): the child gets its own copy, reading on from where the caller's offset is, and the caller keeps fd open, and closes it when done. Its flags are left as the caller has them. Halts if fd is negative.
+
 #### SetOutput
 
 ```oberon

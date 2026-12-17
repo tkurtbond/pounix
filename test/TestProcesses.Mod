@@ -352,6 +352,29 @@ BEGIN
     "SetInputFrom: a failed Start leaves the output to the caller");
   UnixProcesses.Close(p);
 
+  (* SetInputFile: a file the caller opened and has read a line of,
+     which the child reads on from, the caller's descriptor kept *)
+  ok := Run(Sh("printf 'one\ntwo\n' > ../build/test/inputfile"), p)
+    & UnixFiles.OpenRead("../build/test/inputfile", {}, fd, err)
+    & UnixFiles.Read(fd, text, 0, 4, n, err) & (n = 4);
+  cmd := UnixProcesses.NewCommand("cat"); UnixProcesses.SetInputFile(cmd, fd);
+  UnixProcesses.SetOutput(cmd, UnixProcesses.pipe);
+  expected := "two"; Append(nl, expected);
+  Check.Check(ok & UnixProcesses.Start(cmd, q, err) & ReadAll(q.out, text) & (text = expected)
+    & UnixProcesses.Wait(q, err) & q.exited & (q.status = 0)
+    & UnixFiles.Read(fd, text, 0, 4, n, err) & (n = 0),
+    "SetInputFile: the child reads on from the caller's file, which stays open");
+  UnixProcesses.Close(q); UnixFiles.Close(fd);
+  (* SetInput takes it back *)
+  ok := UnixFiles.OpenRead("../build/test/inputfile", {}, fd, err);
+  cmd := UnixProcesses.NewCommand("cat"); UnixProcesses.SetInputFile(cmd, fd);
+  UnixProcesses.SetInput(cmd, UnixProcesses.null);
+  UnixProcesses.SetOutput(cmd, UnixProcesses.pipe);
+  Check.Check(ok & UnixProcesses.Start(cmd, q, err) & ReadAll(q.out, text) & (text = "")
+    & UnixProcesses.Wait(q, err) & q.exited & (q.status = 0),
+    "SetInputFile: SetInput takes it back");
+  UnixProcesses.Close(q); UnixFiles.Close(fd);
+
   (* SIGPIPE, ignored here, is the default in the child: sh can't
      change a signal ignored on entry, so it survives if not *)
   Check.Check(Run(Sh("kill -PIPE $$; exit 0"), p) & ~p.exited & (p.status = SIGPIPE),

@@ -58,6 +58,8 @@ for poroff's vfontedpr.
 Phase 17 (2026-12-16, on Linux and the five x86 BSD hosts):
 `UnixProcesses.SetInputFrom`, a
 child's input from an earlier child's output, for poroff's vgrind.
+Phase 18 (2026-12-16, on Linux): `UnixProcesses.SetInputFile`, a
+child's input from a descriptor the caller opened, for poroff's ta.
 
 **poc 0.14.0** (`/usr/bin/poc`). pounix needs nothing beyond poc's
 runtime and libc.

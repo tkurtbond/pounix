@@ -678,6 +678,27 @@ writes after a pause read by one that blocks (the check fails with the
 the halt. valgrind is clean on Linux, and the tests pass on the five
 x86 BSD hosts (2026-12-16).
 
+### Phase 18: a child's input from a file the caller opened
+
+For poroff's ta (poroff's PLAN.md, Phase 16.3, the user's #1b and
+#2b, 2026-12-16), which reads its page commands from `/dev/tty` and
+runs a `!` command with the terminal as its input, as the C runs it
+with its standard error's, `UnixProcesses` gains
+`SetInputFile(cmd, fd)`: the child's standard input is a copy of a
+descriptor the caller opened, lifted into place as `SetInputFrom`'s
+pipe is. The caller keeps `fd` open, and the child reads on from its
+offset, which they share. Unlike `SetInputFrom`'s pipe, its status
+flags are left as the caller has them (they are shared too). `SetInput`
+takes it back. `SetInputFile` halts (110) for a negative descriptor.
+
+`TestProcesses` checks that `cat` given a file the caller has read a
+line of gives the next line, the caller's descriptor still open at the
+end of the file, and that `SetInput` takes it back;
+`HaltProcessesFile` the halt. valgrind is clean on Linux (2026-12-16).
+Its tests pass (179) on the five x86 BSD hosts and sadric, where it
+was installed from an archive of the working tree (2026-12-16),
+and again there with poc 0.21.0 that day, its tests passing.
+
 ## Open questions
 
 - Whether `UnixProcesses` should close every descriptor above 2 in the
