@@ -2,7 +2,7 @@
 
 What changed in each release, newest first.
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-22)
 
 The first release. pounix gives Oberon-2 programs built with poc, the
 Peaseblossom Oberon Compiler, the Unix services that poc's runtime
