@@ -27,16 +27,15 @@ compiler, doesn't give:
 It began with the C parts of pogemini, a Gemini server, so that later
 programs share them.
 
-**Status: early.** Phases 1 to 11 of [PLAN.md](PLAN.md) are done: all
-five modules, tested on Linux, FreeBSD, NetBSD and OpenBSD, and checked under valgrind on
-Linux, and `make install` checked by building the
-example below outside the repo; pogemini uses it, and polibtls's
-tests. PLAN.md has the design and the
+**Status: early.** All five modules are tested on Linux, FreeBSD, NetBSD
+and OpenBSD, and checked under valgrind on Linux, and `make install`
+checked by building the example below outside the repo; pogemini uses it,
+and polibtls's tests. PLAN.md has the design and the
 roadmap; [AGENTS.md](AGENTS.md) has the working notes.
 
 ## Requirements
 
-- poc 0.14.0.
+- poc; this release is tested with 0.21.0.
 - Linux, FreeBSD, NetBSD or OpenBSD (amd64 and i386 tested on the
   BSDs); GNU make, as `gmake` on the BSDs.
 - valgrind, for `make valgrind` (Linux).
@@ -115,6 +114,21 @@ process waited for twice) halts instead, with the codes in PLAN.md,
 Every descriptor pounix opens is close-on-exec, so no child process
 inherits it. Whoever opens a descriptor, or starts a process, closes
 it, or waits for it: nothing is finalized.
+
+## Releases
+
+[NEWS.md](NEWS.md) says what is in each release. Each on GitHub has the
+source, `pounix-x.y.z.tar.gz`, its SHA-256 sum in `SHA256SUMS`, and
+`SHA256SUMS.asc`, that file signed with gpg by T. Kurt Bond's key,
+`2A83 B710 14EF CA1C 8F30  FB40 E4C8 24CF 66BC 045C`. To check a
+download:
+
+    gpg --verify SHA256SUMS.asc SHA256SUMS
+    sha256sum -c SHA256SUMS                  # Linux, FreeBSD
+    cksum -a sha256 -c SHA256SUMS            # NetBSD (silent if it matches)
+    sha256 -C SHA256SUMS pounix-x.y.z.tar.gz      # OpenBSD
+
+The release's tag, `vx.y.z`, is signed with the same key.
 
 ## License
 

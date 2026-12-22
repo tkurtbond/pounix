@@ -1,4 +1,4 @@
 {
-  "importPath": ["src", "test", "~/Repos/Oberon/Peaseblossom/rtl/llvm"],
+  "importPath": ["src", "test", "../Peaseblossom/rtl/llvm"],
   "arguments": ["-OC", "-clear-library-path"]
 }

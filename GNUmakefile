@@ -175,3 +175,12 @@ doc/%.md: src/%.Mod doc/mkref.py
 
 clean:
 	rm -rf $(BUILD)
+
+# Releases (AGENTS.md, "Making a release"). NEWS.md has a section for each
+# VERSION.
+VERSION := 0.1.0
+DIST_BASE := pounix
+DIST_BUILD := build
+DIST_TEST = $(MAKE) --no-print-directory test
+DIST_INSTALL := yes
+include dist.mk

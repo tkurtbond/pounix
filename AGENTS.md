@@ -15,12 +15,12 @@ Its siblings are its model; read their `AGENTS.md` before redesigning
 anything, since most of their text is confirmed behaviour of poc that
 applies here unchanged:
 
-- **posockets** (`~/Repos/Oberon/posockets`): the `GNUmakefile`,
+- **posockets**: the `GNUmakefile`,
   tests, halt tests, valgrind setup and conventions are copied from it,
   and descriptors are `LONGINT`s as there.
-- **polibtls** (`~/Repos/Oberon/polibtls`): `doc/mkref.py` and its
+- **polibtls**: `doc/mkref.py` and its
   notes on testing on the BSD hosts.
-- **pogemini** (`~/Repos/Oberon/pogemini`): the first user, whose
+- **pogemini**: the first user, whose
   `GemUser`, `GemFiles` and `GemCert` this library replaces.
 
 ## Status
@@ -69,9 +69,9 @@ runtime and libc.
 | What | Where |
 |---|---|
 | poc | `/usr/bin/poc`, its runtime under `/usr/lib/poc`; `poc(1)`, `/usr/share/doc/peaseblossom/` |
-| poc source | `~/Repos/Oberon/Peaseblossom` (`doc/users-guide.md`, `doc/reference-guide.md`; the runtime in `rtl/llvm/`: `Platform.Mod` (`System`, `getEnv`), `Files.Mod`) |
+| poc source | <https://github.com/tkurtbond/peaseblossom> (`doc/users-guide.md`, `doc/reference-guide.md`; the runtime in `rtl/llvm/`: `Platform.Mod` (`System`, `getEnv`), `Files.Mod`) |
 | What pounix replaces | pogemini's `src/GemUser.c`, `src/GemFiles.c`, and `GemCert.Mod`'s `Platform.System` calls |
-| Oberon-2 report | `~/Reference/Computer/Languages/Oberon/Oberon2.pdf` |
+| Oberon-2 report | H. Moessenboeck and N. Wirth, "The Programming Language Oberon-2" |
 | POSIX | the Linux man pages: `fork(2)`, `execvp(3)`, `pipe2(2)`, `waitpid(2)`, `signal-safety(7)`, `realpath(3)`, `open(2)` (`O_NOFOLLOW`), `getpwnam(3)`, `initgroups(3)` |
 
 ## Build
@@ -172,21 +172,20 @@ Each was confirmed by a program that ran, with poc 0.14.0 on Fedora 44
 ## Testing on the BSD hosts
 
 As polibtls's AGENTS.md says ("Testing on the BSD hosts"): FreeBSD
-(alerik), NetBSD (artos, yishana), OpenBSD (jherek, cymoril); rackhir
-only after asking. Copy the working tree (`tar` less `build/` and
-`.git`) under `~/tmp`, run `gmake test`, judge by make's exit status
+amd64, NetBSD and OpenBSD amd64 and i386; FreeBSD arm64 only after
+asking. Copy the working tree (`tar` less `build/` and
+`.git`) into a new directory, run `gmake test`, judge by make's exit status
 and count `assertion failed` lines as well as `FAIL`, and remove it all
-when done. alerik has passwordless doas: `gmake test-root SUDO=doas`.
+when done. FreeBSD amd64 has passwordless doas: `gmake test-root SUDO=doas`.
 On the others, where doas or sudo asks for a password, run
-`build/RootUsers` from `test/` in the user's root shells (tmux windows
-4 to 6), once `gmake test` has built it, so make never runs as root in
-the tree.
+`build/RootUsers` from `test/` in the user's root shells, once `gmake
+test` has built it, so make never runs as root in the tree.
 
 ## Conventions
 
 - **Claim only what has been verified**, here under "Confirmed facts"
-  and in PLAN.md. Throwaway programs go in a session directory under
-  `/usr/local/sw/tmp` (`/tmp` is a RAM disk here), removed when done.
+  and in PLAN.md. Throwaway programs go in a session directory
+  outside the repository, removed when done.
 - **POSIX, and what all four systems have** (`pipe2`, `O_CLOEXEC`,
   `initgroups`); anything else behind an `#ifdef` naming the system,
   noted in PLAN.md, "Portability".
@@ -202,3 +201,25 @@ the tree.
 - **Comments explain why.**
 - **Record decisions and findings in PLAN.md as they happen.**
 - **Commit only when asked.** Commit messages are short and say why.
+
+## Making a release
+
+A release is a signed tag, `vx.y.z`, and a GitHub release with the
+source tarball, `pounix-x.y.z.tar.gz` (HEAD's tracked files and `COMMIT`),
+`SHA256SUMS` (its SHA-256 sum) and `SHA256SUMS.asc` (that file signed
+with gpg by the user). The version is `VERSION` in the `GNUmakefile`;
+`NEWS.md` has a section for each release, `## x.y.z (yyyy-mm-dd)`,
+newest first. `dist.mk` has the targets. To release:
+
+1. Set `VERSION`, and write its section in `NEWS.md` with the date it is
+   released (until then, `(unreleased)`, which `make dist` refuses).
+2. `make test` here and on the BSD hosts.
+3. Commit ("pounix x.y.z") and push, when the user agrees.
+4. `make distcheck`: it makes the tarball and tests it unpacked. The
+   same commit gives the same tarball.
+5. The user signs: `GPG_TTY=$(tty) make dist-sign`, then `git tag -s
+   vx.y.z -m "pounix x.y.z"` and `git push origin vx.y.z`.
+6. Publish, when the user agrees: `gh release create vx.y.z
+   build/dist/{pounix-x.y.z.tar.gz,SHA256SUMS,SHA256SUMS.asc} --title
+   "pounix x.y.z" --notes-file <notes>`, the notes being `NEWS.md`'s
+   section and how to verify (README.md's "Releases").

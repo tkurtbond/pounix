@@ -22,7 +22,7 @@ this plan's starting point.
 
 ## Users
 
-**pogemini** (`~/Repos/Oberon/pogemini`), the Gemini server, whose C
+**pogemini**, the Gemini server, whose C
 pounix replaces, so that it keeps none of its own:
 
 - `src/GemUser.c`: whether it runs as root, and becoming the user it
@@ -322,15 +322,14 @@ pipes as its own at `_exit`; `make valgrind` passes
 
 ### Phase 5: the BSD port [done]
 
-`gmake test` on alerik, artos, yishana, jherek and cymoril, and
+`gmake test` on the five x86 BSD hosts, and
 `RootUsers` as root where there is a root shell.
 
-[done 2026-11-16, poc 0.14.0: FreeBSD 15.1 amd64 (alerik), NetBSD 11.0
-amd64 (artos) and i386 (yishana), OpenBSD 7.9 amd64 (jherek) and i386
-(cymoril), each 53 checks and the six halt tests passing, and
-`RootUsers` as root on each (alerik by `gmake test-root SUDO=doas`, the
-others by `build/RootUsers` in a root shell).] The C parts needed no
-change. Two things in the tests did:
+[done 2026-11-16, poc 0.14.0: FreeBSD 15.1 amd64, NetBSD 11.0
+amd64 and i386, OpenBSD 7.9 amd64 and i386, each 53 checks and the six
+halt tests passing, and `RootUsers` as root on each (FreeBSD amd64 by
+`gmake test-root SUDO=doas`, the others by `build/RootUsers` in a root
+shell).] The C parts needed no change. Two things in the tests did:
 
 - **A FIFO no writer has yet opened**, opened `O_NONBLOCK`, gives
   `read` 0 on Linux, NetBSD and OpenBSD, but `EAGAIN` on FreeBSD; once
@@ -397,8 +396,8 @@ of polibtls's `test/TestPeers.c` are gone, each replaced by a
 `test/Child.Mod` over `UnixProcesses` and `WaitReadable` (their
 PLAN.md's). Linux: pogemini's `make test` (299 checks) and polibtls's
 `make test` (460) and `make valgrind` pass. The BSDs: `gmake test`
-passes for pounix (59 checks), polibtls and pogemini on alerik,
-artos, yishana, jherek and cymoril, with poDateTime 5ae9a47 and
+passes for pounix (59 checks), polibtls and pogemini on the
+five x86 BSD hosts, with poDateTime 5ae9a47 and
 posockets 08b6e48 from a `git archive`, no failure, no stray
 `assertion failed`, no core file, and only the usual skips (clients a
 host lacks, OpenSSL's openssl on OpenBSD, root).
@@ -614,7 +613,7 @@ to this process do nothing while ignored; that a child then ends by
 `SIGINT`'s action is what it was and `SIGQUIT`'s is no longer
 `SIG_IGN`. [done 2026-12-14: on Linux, poc 0.20.0, valgrind-clean;
 on FreeBSD (amd64, arm64), NetBSD and OpenBSD (amd64, i386) and
-sadric (Linux, arm64), `gmake test` passing, and installed there
+Debian arm64, `gmake test` passing, and installed there
 from an archive of the working tree.]
 
 ### Phase 15: a process's own processor time, user and system
@@ -695,7 +694,7 @@ takes it back. `SetInputFile` halts (110) for a negative descriptor.
 line of gives the next line, the caller's descriptor still open at the
 end of the file, and that `SetInput` takes it back;
 `HaltProcessesFile` the halt. valgrind is clean on Linux (2026-12-16).
-Its tests pass (179) on the five x86 BSD hosts and sadric, where it
+Its tests pass (179) on the five x86 BSD hosts and Debian arm64, where it
 was installed from an archive of the working tree (2026-12-16),
 and again there with poc 0.21.0 that day, its tests passing.
 
@@ -711,3 +710,10 @@ and again there with poc 0.21.0 that day, its tests passing.
   user who runs tasks.
 - ~~The tests' `ReadLine` with a time limit (`TestPeers.ReadLine`)~~:
   decided 2026-11-16, `UnixFiles.WaitReadable` (Phase 7).
+
+## The first release
+
+The user's choices (2026-12-22, `#1b #2a #3a #4a`): a first release,
+0.1.0, before those of the programs that use it, with a signed source
+archive, `NEWS.md` and a signed tag (AGENTS.md, "Making a release"), and
+with no person's paths or host names in the tracked files.
